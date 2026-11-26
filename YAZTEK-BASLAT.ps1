@@ -327,7 +327,7 @@ function Ensure-Backend([string]$DotnetExe) {
         'ComprehensionAi__Model' = 'qwen3:4b'
     }
     Write-Step 'Backend baslatiliyor...'
-    $process = Start-OwnedProcess -Service 'Backend' -FilePath $DotnetExe -ArgumentList @('run', '--project', 'src\YAZTEK.Api\YAZTEK.Api.csproj', '--no-launch-profile', '--urls', 'http://127.0.0.1:5080') -WorkingDirectory (Join-Path $ProjectRoot 'backend') -Environment $environment
+    $process = Start-OwnedProcess -Service 'Backend' -FilePath $DotnetExe -ArgumentList @('run', '--project', 'src\YAZTEK.Api\YAZTEK.API.csproj', '--no-launch-profile', '--urls', 'http://127.0.0.1:5080') -WorkingDirectory (Join-Path $ProjectRoot 'backend') -Environment $environment
     $connectionString = $null
     $environment['ConnectionStrings__PostgreSql'] = $null
     Wait-ForCondition -Condition { $null -ne (Get-YaztekApiHealth) } -TimeoutSeconds 120 -Description 'ASP.NET Core backend' -Process $process

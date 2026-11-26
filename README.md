@@ -79,7 +79,7 @@ $env:ComprehensionAi__QualityReviewNumPredict="768"
 $env:ComprehensionAi__EvaluationNumPredict="1536"
 $env:ComprehensionAi__KeepAlive="30m"
 dotnet ef database update --project src/YAZTEK.Infrastructure/YAZTEK.Infrastructure.csproj --startup-project src/YAZTEK.Api/YAZTEK.Api.csproj
-dotnet run --project src/YAZTEK.Api/YAZTEK.Api.csproj
+dotnet run --project src/YAZTEK.Api/YAZTEK.API.csproj
 ```
 
 - Genel sağlık: `GET http://localhost:5080/api/health`
