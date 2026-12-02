@@ -39,14 +39,13 @@ public class StudentsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = createdStudent.Id }, createdStudent);
     }
 
-    // YENİ: PUT - Güncelleme İşlemi
     [HttpPut("{id}")]
     public async Task<IActionResult> Update(int id, CreateStudentDto updateStudentDto)
     {
         try
         {
             await _studentService.UpdateStudentAsync(id, updateStudentDto);
-            return NoContent(); // 204 No Content: İşlem başarılı ama geriye veri dönmeye gerek yok.
+            return NoContent();
         }
         catch (Exception ex)
         {
@@ -54,7 +53,16 @@ public class StudentsController : ControllerBase
         }
     }
 
-    // YENİ: DELETE - Silme İşlemi
+    [HttpPut("{id}/mentor-note")]
+    public async Task<IActionResult> UpdateMentorNote(int id, [FromBody] UpdateStudentNoteDto dto)
+    {
+        var updated = await _studentService.UpdateMentorNoteAsync(id, dto.MentorNote);
+        if (updated == null)
+            return NotFound("Öğrenci bulunamadı.");
+
+        return Ok(updated);
+    }
+
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete(int id)
     {

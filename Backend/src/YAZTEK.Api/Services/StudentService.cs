@@ -1,4 +1,5 @@
-﻿using YAZTEK.API.DTOs;
+﻿using System.Text.RegularExpressions;
+using YAZTEK.API.DTOs;
 using YAZTEK.API.Entities;
 using YAZTEK.API.Repositories;
 
@@ -16,87 +17,102 @@ public class StudentService : IStudentService
     public async Task<IEnumerable<StudentDto>> GetAllStudentsAsync()
     {
         var students = await _repository.GetAllAsync();
-
-        return students.Select(s => new StudentDto
-        {
-            Id = s.Id,
-            FirstName = s.FirstName,
-            LastName = s.LastName,
-            StudentNumber = s.StudentNumber,
-            GradeLevel = s.GradeLevel,
-            CreatedAt = s.CreatedAt
-        });
+        return students.Select(MapToDto);
     }
 
     public async Task<StudentDto?> GetStudentByIdAsync(int id)
     {
         var student = await _repository.GetByIdAsync(id);
-        if (student == null) return null;
-
-        return new StudentDto
-        {
-            Id = student.Id,
-            FirstName = student.FirstName,
-            LastName = student.LastName,
-            StudentNumber = student.StudentNumber,
-            GradeLevel = student.GradeLevel,
-            CreatedAt = student.CreatedAt
-        };
+        return student is null ? null : MapToDto(student);
     }
 
-    public async Task<StudentDto> AddStudentAsync(CreateStudentDto createStudentDto)
+    public async Task<StudentDto> AddStudentAsync(CreateStudentDto dto)
     {
+        var gradeLevel = dto.GradeLevel > 0 ? dto.GradeLevel : ExtractGradeLevel(dto.ClassName);
+
         var student = new Student
         {
-            FirstName = createStudentDto.FirstName,
-            LastName = createStudentDto.LastName,
-            StudentNumber = createStudentDto.StudentNumber,
-            GradeLevel = createStudentDto.GradeLevel,
+            FirstName = dto.FirstName.Trim(),
+            LastName = dto.LastName.Trim(),
+            StudentNumber = dto.StudentNumber.Trim(),
+            GradeLevel = gradeLevel,
+            ClassName = string.IsNullOrWhiteSpace(dto.ClassName) ? $"{gradeLevel}-A" : dto.ClassName.Trim(),
+            Age = dto.Age,
+            MentorNote = string.IsNullOrWhiteSpace(dto.MentorNote)
+                ? "Henüz değerlendirme yapılmadı."
+                : dto.MentorNote.Trim(),
+            ReportSharePermission = true,
             CreatedAt = DateTime.UtcNow
         };
 
         await _repository.AddAsync(student);
         await _repository.SaveChangesAsync();
 
-        return new StudentDto
-        {
-            Id = student.Id,
-            FirstName = student.FirstName,
-            LastName = student.LastName,
-            StudentNumber = student.StudentNumber,
-            GradeLevel = student.GradeLevel,
-            CreatedAt = student.CreatedAt
-        };
+        return MapToDto(student);
     }
 
-    // YENİ EKLENEN METOD: Güncelleme İşlemi
-    public async Task UpdateStudentAsync(int id, CreateStudentDto updateStudentDto)
+    public async Task UpdateStudentAsync(int id, CreateStudentDto dto)
     {
         var student = await _repository.GetByIdAsync(id);
-        if (student == null)
-        {
+        if (student is null)
             throw new Exception("Öğrenci bulunamadı.");
-        }
 
-        student.FirstName = updateStudentDto.FirstName;
-        student.LastName = updateStudentDto.LastName;
-        student.StudentNumber = updateStudentDto.StudentNumber;
-        student.GradeLevel = updateStudentDto.GradeLevel;
+        var gradeLevel = dto.GradeLevel > 0 ? dto.GradeLevel : ExtractGradeLevel(dto.ClassName);
+
+        student.FirstName = dto.FirstName.Trim();
+        student.LastName = dto.LastName.Trim();
+        student.StudentNumber = dto.StudentNumber.Trim();
+        student.GradeLevel = gradeLevel;
+        student.ClassName = string.IsNullOrWhiteSpace(dto.ClassName) ? student.ClassName : dto.ClassName.Trim();
+        student.Age = dto.Age;
+
+        if (!string.IsNullOrWhiteSpace(dto.MentorNote))
+            student.MentorNote = dto.MentorNote.Trim();
 
         _repository.Update(student);
         await _repository.SaveChangesAsync();
     }
 
-    // YENİ EKLENEN METOD: Silme İşlemi
     public async Task DeleteStudentAsync(int id)
     {
         var student = await _repository.GetByIdAsync(id);
-        if (student == null)
-        {
+        if (student is null)
             throw new Exception("Öğrenci bulunamadı.");
-        }
 
         _repository.Remove(student);
         await _repository.SaveChangesAsync();
     }
+
+    public async Task<StudentDto?> UpdateMentorNoteAsync(int id, string mentorNote)
+    {
+        var student = await _repository.GetByIdAsync(id);
+        if (student is null) return null;
+
+        student.MentorNote = mentorNote.Trim();
+        _repository.Update(student);
+        await _repository.SaveChangesAsync();
+
+        return MapToDto(student);
+    }
+
+    private static int ExtractGradeLevel(string? className)
+    {
+        if (string.IsNullOrWhiteSpace(className)) return 3;
+        var match = Regex.Match(className, @"\d+");
+        return match.Success && int.TryParse(match.Value, out var grade) ? Math.Clamp(grade, 1, 12) : 3;
+    }
+
+    private static StudentDto MapToDto(Student s) => new()
+    {
+        Id = s.Id,
+        FirstName = s.FirstName ?? string.Empty,
+        LastName = s.LastName ?? string.Empty,
+        StudentNumber = s.StudentNumber ?? string.Empty,
+        GradeLevel = s.GradeLevel,
+        ClassName = s.ClassName ?? string.Empty,
+        Age = s.Age,
+        MentorNote = s.MentorNote ?? string.Empty,
+        ReportSharePermission = s.ReportSharePermission,
+        CreatedAt = s.CreatedAt
+    };
 }
