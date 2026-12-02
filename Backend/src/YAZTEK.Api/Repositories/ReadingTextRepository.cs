@@ -1,0 +1,52 @@
+﻿using Microsoft.EntityFrameworkCore;
+using YAZTEK.API.Entities;
+using YAZTEK.API.Persistence;
+
+namespace YAZTEK.API.Repositories
+{
+    public class ReadingTextRepository : IReadingTextRepository
+    {
+        private readonly YaztekDbContext _context;
+
+        public ReadingTextRepository(YaztekDbContext context)
+        {
+            _context = context;
+        }
+
+        public async Task<List<ReadingText>> GetAllAsync(int? gradeLevel = null)
+        {
+            var query = _context.ReadingTexts.AsNoTracking().AsQueryable();
+
+            if (gradeLevel.HasValue)
+            {
+                query = query.Where(x => x.GradeLevel == gradeLevel.Value);
+            }
+
+            return await query.OrderByDescending(x => x.CreatedAt).ToListAsync();
+        }
+
+        public async Task<ReadingText?> GetByIdAsync(int id)
+        {
+            return await _context.ReadingTexts.FindAsync(id);
+        }
+
+        public async Task<ReadingText> AddAsync(ReadingText readingText)
+        {
+            _context.ReadingTexts.Add(readingText);
+            await _context.SaveChangesAsync();
+            return readingText;
+        }
+
+        public async Task UpdateAsync(ReadingText readingText)
+        {
+            _context.ReadingTexts.Update(readingText);
+            await _context.SaveChangesAsync();
+        }
+
+        public async Task DeleteAsync(ReadingText readingText)
+        {
+            _context.ReadingTexts.Remove(readingText);
+            await _context.SaveChangesAsync();
+        }
+    }
+}

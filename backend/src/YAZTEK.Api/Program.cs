@@ -17,6 +17,8 @@ builder.Services.AddScoped<IStudentService, StudentService>();
 
 builder.Services.AddFluentValidationAutoValidation();
 builder.Services.AddValidatorsFromAssemblyContaining<CreateStudentDtoValidator>();
+builder.Services.AddScoped<IReadingTextRepository, ReadingTextRepository>();
+builder.Services.AddScoped<IReadingTextService, ReadingTextService>();
 
 builder.Services.AddDbContext<YaztekDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
