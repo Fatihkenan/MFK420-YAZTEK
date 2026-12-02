@@ -10,5 +10,6 @@ namespace YAZTEK.API.Persistence
         }
         public DbSet<Student> Students { get; set; }
         public DbSet<ReadingText> ReadingTexts { get; set; }
+        public DbSet<Mentor> Mentors { get; set; }
     }
 }
