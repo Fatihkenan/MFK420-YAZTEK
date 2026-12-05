@@ -12,17 +12,23 @@ TURKISH_COMMON_WORDS = frozenset({
     "sonra", "ama", "gibi", "kadar", "de", "da", "mi", "mı",
 })
 
+DEFINITE_ERROR_CONFIDENCE = 0.65
+
 
 def normalize_word(value: str, language: str = "auto") -> str:
-    """Normalize a word without discarding valid Turkish or English letters.
-
-    Turkish dotted/dotless I is handled explicitly. Punctuation and apostrophes
-    are removed, while Unicode letters and digits are kept. This avoids the old
-    behavior that silently deleted English q/w/x characters.
-    """
+    """Normalize a word without discarding valid Turkish or English letters."""
     normalized = unicodedata.normalize("NFC", value).replace("’", "'")
     if language in {"auto", "tr"}:
-        normalized = normalized.replace("I", "ı").replace("İ", "i")
+        normalized = (
+            normalized.replace("I", "ı")
+            .replace("İ", "i")
+            .replace("Â", "a")
+            .replace("â", "a")
+            .replace("Î", "i")
+            .replace("î", "i")
+            .replace("Û", "u")
+            .replace("û", "u")
+        )
     normalized = normalized.casefold()
     return "".join(
         character
@@ -59,12 +65,11 @@ def edit_distance(left: list[str] | str, right: list[str] | str) -> int:
 
 
 def is_near_asr_variant(reference: str, hypothesis: str) -> bool:
-    """Identify a plausible ASR spelling drift, never an automatic correct."""
+    """Identify a plausible 1-char ASR spelling drift, never an automatic correct."""
     longest = max(len(reference), len(hypothesis))
     if longest < 5:
         return False
-    allowed_distance = 2 if longest >= 9 else 1
-    return edit_distance(reference, hypothesis) <= allowed_distance
+    return edit_distance(reference, hypothesis) <= 1
 
 
 @dataclass(frozen=True)
@@ -99,14 +104,8 @@ def align_sequences(
     hypothesis: list[str],
     recognized_words: list[RecognizedWord] | None = None,
     audio_duration_seconds: float | None = None,
-    confidence_threshold: float = 0.72,
+    confidence_threshold: float = 0.50,
 ) -> list[AlignmentOperation]:
-    """Globally align words using lexical, confidence and temporal evidence.
-
-    The dynamic program keeps order monotonic, so one insertion/deletion cannot
-    shift every following word. Exact words are strong anchors. Time contributes
-    only a small penalty and therefore cannot override real lexical evidence.
-    """
     rows = len(reference) + 1
     columns = len(hypothesis) + 1
     scores = [[math.inf] * columns for _ in range(rows)]
@@ -132,26 +131,24 @@ def align_sequences(
                 if recognized_words and column - 1 < len(recognized_words)
                 else 1.0
             )
-            base_substitution = 0.0 if exact else 0.45 if near else 0.85 if confidence < confidence_threshold else 1.15
+            base_substitution = 0.0 if exact else 0.45 if near else 0.85 if confidence < confidence_threshold else 1.10
             hypothesis_position = _hypothesis_position(
                 column - 1,
                 len(hypothesis),
                 recognized_words,
                 audio_duration_seconds,
             )
-            position_penalty = abs(reference_position - hypothesis_position) * (0.12 if exact else 0.30)
+            position_penalty = abs(reference_position - hypothesis_position) * (0.12 if exact else 0.25)
             diagonal_score = scores[row - 1][column - 1] + base_substitution + position_penalty
             delete_score = scores[row - 1][column] + 1.0
             insert_score = scores[row][column - 1] + 1.0
 
-            # On ties, preserve exact/near anchors; for unrelated words prefer
-            # a real gap over forcing a substitution that can cascade.
             if exact:
                 candidates = [(diagonal_score, 0, "equal"), (delete_score, 1, "delete"), (insert_score, 2, "insert")]
             elif near:
                 candidates = [(diagonal_score, 0, "substitute"), (delete_score, 1, "delete"), (insert_score, 2, "insert")]
             else:
-                candidates = [(delete_score, 0, "delete"), (insert_score, 1, "insert"), (diagonal_score, 2, "substitute")]
+                candidates = [(diagonal_score, 0, "substitute"), (delete_score, 1, "delete"), (insert_score, 2, "insert")]
             best_score, _, best_kind = min(candidates, key=lambda item: (round(item[0], 9), item[1]))
             scores[row][column] = best_score
             back[row][column] = best_kind
@@ -175,85 +172,76 @@ def align_sequences(
     return operations
 
 
-def _is_reliable_anchor(
-    operation: AlignmentOperation | None,
-    recognized_words: list[RecognizedWord],
-    confidence_threshold: float,
-) -> bool:
-    return (
-        operation is not None
-        and operation.kind == "equal"
-        and operation.hypothesis_index is not None
-        and recognized_words[operation.hypothesis_index].confidence >= confidence_threshold
-    )
-
-
-def _neighboring_reliable_anchors(
-    operation: AlignmentOperation,
-    operations: list[AlignmentOperation],
-    recognized_words: list[RecognizedWord],
-    confidence_threshold: float,
-) -> tuple[bool, bool]:
-    """Return whether an operation is bounded by two trustworthy exact words.
-
-    A CTC frame maximum is not a calibrated word confidence.  Requiring exact
-    lexical anchors on both sides prevents a confident decoder mistake from
-    being presented as a definite student error.
-    """
-    position = operations.index(operation)
-    previous = next(
-        (candidate for candidate in reversed(operations[:position]) if candidate.hypothesis_index is not None),
-        None,
-    )
-    following = next(
-        (candidate for candidate in operations[position + 1:] if candidate.hypothesis_index is not None),
-        None,
-    )
-    return (
-        _is_reliable_anchor(previous, recognized_words, confidence_threshold),
-        _is_reliable_anchor(following, recognized_words, confidence_threshold),
-    )
-
-
 def _boundary_equivalent_groups(
     operations: list[AlignmentOperation],
     reference: list[str],
     hypothesis: list[str],
     max_group_words: int = 4,
-) -> list[tuple[list[int], list[int]]]:
-    """Find CTC word-boundary shifts with an identical character stream.
-
-    Turkish CTC models can decode ``erik ağacına`` as ``eri kağacına`` or
-    ``cıvıl cıvıl`` as one token.  There is no acoustic evidence for a reading
-    error when the normalized character stream is identical; only the model's
-    delimiter moved.  Runs are deliberately small so unrelated text cannot be
-    absorbed into a broad match.
-    """
-    groups: list[tuple[list[int], list[int]]] = []
+) -> list[tuple[list[int], list[int], bool]]:
+    """Find word-boundary shifts where words merged or split."""
+    groups: list[tuple[list[int], list[int], bool]] = []
     run: list[AlignmentOperation] = []
 
     def flush() -> None:
         if not run:
             return
-        reference_indexes = sorted({
+        ref_idxs = sorted({
             operation.reference_index
             for operation in run
             if operation.reference_index is not None
         })
-        hypothesis_indexes = sorted({
+        hyp_idxs = sorted({
             operation.hypothesis_index
             for operation in run
             if operation.hypothesis_index is not None
         })
-        if (
-            reference_indexes
-            and hypothesis_indexes
-            and len(reference_indexes) <= max_group_words
-            and len(hypothesis_indexes) <= max_group_words
-            and "".join(reference[index] for index in reference_indexes)
-            == "".join(hypothesis[index] for index in hypothesis_indexes)
-        ):
-            groups.append((reference_indexes, hypothesis_indexes))
+        if not ref_idxs or not hyp_idxs:
+            run.clear()
+            return
+
+        used_ref: set[int] = set()
+        used_hyp: set[int] = set()
+
+        def collect_matches(allow_near: bool) -> None:
+            ref_count = len(ref_idxs)
+            hyp_count = len(hyp_idxs)
+            span_pairs = [
+                (r_start, r_end, h_start, h_end)
+                for r_start in range(ref_count)
+                for r_end in range(r_start + 1, min(ref_count, r_start + max_group_words) + 1)
+                for h_start in range(hyp_count)
+                for h_end in range(h_start + 1, min(hyp_count, h_start + max_group_words) + 1)
+                if (
+                    ((r_end - r_start) >= 2 or (h_end - h_start) >= 2)
+                    if not allow_near
+                    else (r_end - r_start) != (h_end - h_start)
+                )
+            ]
+            span_pairs.sort(key=lambda item: -((item[1] - item[0]) + (item[3] - item[2])))
+
+            for r_start, r_end, h_start, h_end in span_pairs:
+                sub_ref = ref_idxs[r_start:r_end]
+                sub_hyp = hyp_idxs[h_start:h_end]
+                if any(idx in used_ref for idx in sub_ref) or any(idx in used_hyp for idx in sub_hyp):
+                    continue
+                expected_joined = "".join(reference[idx] for idx in sub_ref)
+                recognized_joined = "".join(hypothesis[idx] for idx in sub_hyp)
+                if not allow_near:
+                    if expected_joined == recognized_joined:
+                        groups.append((sub_ref, sub_hyp, True))
+                        used_ref.update(sub_ref)
+                        used_hyp.update(sub_hyp)
+                else:
+                    if (
+                        len(expected_joined) >= 7
+                        and edit_distance(expected_joined, recognized_joined) <= 1
+                    ):
+                        groups.append((sub_ref, sub_hyp, False))
+                        used_ref.update(sub_ref)
+                        used_hyp.update(sub_hyp)
+
+        collect_matches(allow_near=False)
+        collect_matches(allow_near=True)
         run.clear()
 
     for operation in operations:
@@ -331,42 +319,35 @@ def build_reading_analysis(
             "durationSeconds": round(max(0.0, word.end_seconds - word.start_seconds), 3),
             "effectiveDurationSeconds": round(max(0.0, word.end_seconds - word.start_seconds), 3),
         })
-        if word.confidence < confidence_threshold:
-            result["status"] = "uncertain"
-            result["evidence"] = "ASR kelime güveni eşik altında; kesin doğru veya hata sayılmadı."
-        elif operation.kind == "equal":
+        if operation.kind == "equal":
             result["status"] = "correct"
             result["isCorrect"] = True
-            result["evidence"] = "Yüksek güvenli ASR çıktısı beklenen kelimeyle eşleşti."
+            result["evidence"] = "ASR çıktısı beklenen kelimeyle birebir eşleşti."
+        elif word.confidence < confidence_threshold:
+            result["status"] = "uncertain"
+            result["evidence"] = "ASR kelime güveni eşik altında; kesin hata sayılmadı."
         elif is_near_asr_variant(reference[operation.reference_index], normalized_recognized):
             result["status"] = "uncertain"
-            result["evidence"] = "Algılanan biçim beklenen kelimeye çok yakın; ASR yazım sapması olabileceği için kesin hata sayılmadı."
+            result["evidence"] = "Algılanan biçim beklenen kelimeye çok yakın; 1 harflik ASR sapması olabileceği için kesin hata sayılmadı."
+        elif word.confidence >= DEFINITE_ERROR_CONFIDENCE:
+            result["status"] = "error"
+            result["evidence"] = "Yüksek güvenli ASR çıktısı beklenen kelimeden açıkça farklı; yanlış okuma olarak işaretlendi."
         else:
-            previous_anchor, following_anchor = _neighboring_reliable_anchors(
-                operation,
-                operations,
-                recognized_words,
-                confidence_threshold,
-            )
-            if previous_anchor and following_anchor:
-                result["status"] = "error"
-                result["evidence"] = "Farklı algılanan kelime, iki yüksek güvenli doğru komşu arasında kaldığı için kesin hata kanıtı sayıldı."
-            else:
-                result["status"] = "uncertain"
-                result["evidence"] = "ASR farklı bir kelime üretti ancak iki güvenilir doğru komşuyla doğrulanamadı; kesin hata sayılmadı."
+            result["status"] = "uncertain"
+            result["evidence"] = "ASR farklı bir kelime üretti ancak güven skoru kesin hata eşiğinin altında."
 
     boundary_groups = _boundary_equivalent_groups(operations, reference, hypothesis)
     boundary_reference_indexes = {
         index
-        for reference_indexes, _ in boundary_groups
+        for reference_indexes, _, _ in boundary_groups
         for index in reference_indexes
     }
     boundary_hypothesis_indexes = {
         index
-        for _, hypothesis_indexes in boundary_groups
+        for _, hypothesis_indexes, _ in boundary_groups
         for index in hypothesis_indexes
     }
-    for group_reference_indexes, group_hypothesis_indexes in boundary_groups:
+    for group_reference_indexes, group_hypothesis_indexes, is_exact_boundary in boundary_groups:
         group_words = [recognized_words[index] for index in group_hypothesis_indexes]
         group_confidence = min(word.confidence for word in group_words)
         group_start = min(word.start_seconds for word in group_words)
@@ -391,14 +372,14 @@ def build_reading_analysis(
                 "durationSeconds": round(max(0.0, end_seconds - start_seconds), 3),
                 "effectiveDurationSeconds": round(max(0.0, end_seconds - start_seconds), 3),
             })
-            if group_confidence >= confidence_threshold:
+            if is_exact_boundary and group_confidence >= confidence_threshold:
                 result["status"] = "correct"
                 result["isCorrect"] = True
-                result["evidence"] = "ASR yalnızca kelime sınırını farklı yerleştirdi; birleşik normalize karakter dizisi beklenen ifadeyle aynı."
+                result["evidence"] = "Kelime sınırı birleşik çözüldü; karakter dizisi beklenen ifadeyle aynı."
             else:
                 result["status"] = "uncertain"
                 result["isCorrect"] = False
-                result["evidence"] = "Kelime sınırı eşleşiyor ancak ASR güveni düşük; kesin sınıflandırılmadı."
+                result["evidence"] = "Kelime sınırı eşleşiyor ancak güven skoru düşük; kesin sınıflandırılmadı."
 
     deletion_operations = [
         operation
@@ -413,26 +394,26 @@ def build_reading_analysis(
         (index for index in range(len(operations) - 1, -1, -1) if operations[index].hypothesis_index is not None),
         None,
     )
+    leading_silence = max(0.0, recognized_words[0].start_seconds) if recognized_words else audio_duration_seconds
+    trailing_silence = max(0.0, audio_duration_seconds - recognized_words[-1].end_seconds) if recognized_words else audio_duration_seconds
     possible_start_clipping = False
     possible_end_clipping = False
+
     for operation in deletion_operations:
         assert operation.reference_index is not None
         if operation.reference_index in boundary_reference_indexes:
             continue
         position = operation_positions[id(operation)]
-        previous = next((candidate for candidate in reversed(operations[:position]) if candidate.hypothesis_index is not None), None)
-        following = next((candidate for candidate in operations[position + 1:] if candidate.hypothesis_index is not None), None)
         result = result_by_reference[operation.reference_index]
-        if first_hypothesis_position is not None and position < first_hypothesis_position:
-            possible_start_clipping = recognized_words[0].start_seconds <= 0.25
-            result["evidence"] = "Kayıt ilk algılanan kelimeyle hemen başladığı için metnin başlangıcı kesilmiş veya kelime atlanmış olabilir."
-        elif last_hypothesis_position is not None and position > last_hypothesis_position:
-            trailing_silence = max(0.0, audio_duration_seconds - recognized_words[-1].end_seconds)
-            possible_end_clipping = trailing_silence <= 0.25
-            result["evidence"] = "Kayıt son algılanan kelimeden hemen sonra bittiği için metnin sonu kesilmiş veya kelime atlanmış olabilir."
-        elif _is_reliable_anchor(previous, recognized_words, confidence_threshold) and _is_reliable_anchor(following, recognized_words, confidence_threshold):
+        if first_hypothesis_position is not None and position < first_hypothesis_position and leading_silence <= 0.30:
+            possible_start_clipping = True
+            result["evidence"] = "Kayıt ilk algılanan kelimeyle hemen başladığı için metnin başlangıcı kesilmiş olabilir."
+        elif last_hypothesis_position is not None and position > last_hypothesis_position and trailing_silence <= 0.30:
+            possible_end_clipping = True
+            result["evidence"] = "Kayıt son algılanan kelimeden hemen sonra bittiği için metnin sonu kesilmiş olabilir."
+        else:
             result["status"] = "missing"
-            result["evidence"] = "İki doğrulanmış komşu kelime arasında beklenen kelime için ASR kanıtı bulunamadı."
+            result["evidence"] = "Beklenen kelime için konuşmada karşılık bulunamadı; kelime atlanmış."
 
     extra_words = 0
     extra_word_details: list[dict[str, Any]] = []
@@ -461,18 +442,7 @@ def build_reading_analysis(
             if candidate is not None and normalized_inserted == reference[candidate]
         ), None)
         if repeat_reference is None:
-            previous_anchor = next(
-                (candidate for candidate in reversed(operations[:position]) if candidate.reference_index is not None),
-                None,
-            )
-            following_anchor = next(
-                (candidate for candidate in operations[position + 1:] if candidate.reference_index is not None),
-                None,
-            )
-            is_definite_extra = (
-                _is_reliable_anchor(previous_anchor, recognized_words, confidence_threshold)
-                and _is_reliable_anchor(following_anchor, recognized_words, confidence_threshold)
-            )
+            is_definite_extra = inserted.confidence >= DEFINITE_ERROR_CONFIDENCE
             if is_definite_extra:
                 extra_words += 1
             extra_word_details.append({
@@ -482,9 +452,9 @@ def build_reading_analysis(
                 "startSeconds": round(inserted.start_seconds, 3),
                 "endSeconds": round(inserted.end_seconds, 3),
                 "evidence": (
-                    "Fazladan algılanan kelime iki güvenilir doğru komşu arasında doğrulandı."
+                    "Metinde olmayan fazladan kelime yüksek güvenle algılandı."
                     if is_definite_extra
-                    else "Fazladan ASR çıktısı iki güvenilir doğru komşuyla doğrulanamadı; kesin hata sayılmadı."
+                    else "Fazladan ASR çıktısı düşük güvenli; kesin hata sayılmadı."
                 ),
             })
             continue
@@ -495,7 +465,7 @@ def build_reading_analysis(
             repeated_result["startSeconds"] = round(min(repeated_result["startSeconds"], inserted.start_seconds), 3)
             repeated_result["endSeconds"] = round(max(repeated_result["endSeconds"], inserted.end_seconds), 3)
             repeated_result["effectiveDurationSeconds"] = round(repeated_result["endSeconds"] - repeated_result["startSeconds"], 3)
-            repeated_result["evidence"] = "Aynı kelime yüksek güvenle art arda yeniden algılandı."
+            repeated_result["evidence"] = "Aynı kelime art arda yeniden algılandı."
 
     pause_events: list[dict[str, Any]] = []
     previous_aligned: AlignmentOperation | None = None
@@ -554,12 +524,10 @@ def build_reading_analysis(
     correct_wpm = round(correct / (audio_duration_seconds / 60), 1) if audio_duration_seconds > 0 and assessable_ratio >= min_assessable_ratio else None
     reference_characters = "".join(reference)
     hypothesis_characters = "".join(hypothesis)
-    leading_silence = max(0.0, recognized_words[0].start_seconds) if recognized_words else audio_duration_seconds
-    trailing_silence = max(0.0, audio_duration_seconds - recognized_words[-1].end_seconds) if recognized_words else audio_duration_seconds
 
     warnings: list[str] = []
     if uncertain:
-        warnings.append(f"{uncertain} kelime düşük veya çelişkili ASR kanıtı nedeniyle kesin sınıflandırılmadı.")
+        warnings.append(f"{uncertain} kelime düşük veya sınırda ASR kanıtı nedeniyle kesin sınıflandırılmadı.")
     if possible_start_clipping:
         warnings.append("Kaydın başlangıcı kesilmiş olabilir; ilk kelimeler kesin hata sayılmadı.")
     if possible_end_clipping:
@@ -569,7 +537,7 @@ def build_reading_analysis(
     warnings.append("Kelime ve cümle seviyesinde geri dönüş bu sürümde güvenilir biçimde ölçülmüyor.")
 
     return {
-        "alignmentVersion": "3.1-word-boundary-anchor-precision",
+        "alignmentVersion": "4.0-whisper-direct-error-precision",
         "referenceLanguage": language,
         "referenceWordCount": len(reference),
         "transcript": " ".join(word.text for word in recognized_words),
@@ -579,7 +547,7 @@ def build_reading_analysis(
         "assessableWordRatio": round(assessable_ratio, 4),
         "correctWordsPerMinute": correct_wpm,
         "speedBasis": "Tüm kayıt süresi içindeki doğrulanmış doğru kelime sayısı.",
-        "definiteErrorPolicy": "Bir ASR farkı yalnızca iki güvenilir doğru komşu veya iki güvenilir atlama çapasıyla desteklenirse kesin hata sayılır.",
+        "definiteErrorPolicy": "Yüksek güvenli ASR çıktısı beklenen kelimeden açıkça farklıysa doğrudan yanlış okuma sayılır.",
         "sessionWer": round((substitutions + deletions + insertions) / max(1, len(reference)), 4),
         "sessionCer": round(edit_distance(reference_characters, hypothesis_characters) / max(1, len(reference_characters)), 4),
         "recordingBoundary": {

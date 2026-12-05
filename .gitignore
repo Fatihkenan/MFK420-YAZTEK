@@ -22,3 +22,5 @@ inference/tests/data/fleurs_rows.json
 .env.*
 !.env.example
 .yaztek-launcher/
+.venv/
+__pycache__/

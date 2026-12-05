@@ -61,6 +61,8 @@ def decode_to_mono_16khz(source_path: Path, wav_path: Path, ffmpeg_path: str, ti
         "-y",
         "-i",
         str(source_path),
+        "-af",
+        "highpass=f=80,dynaudnorm",
         "-ac",
         "1",
         "-ar",
@@ -93,4 +95,3 @@ def decode_to_mono_16khz(source_path: Path, wav_path: Path, ffmpeg_path: str, ti
         duration_seconds=duration_seconds,
         speech_ratio=_speech_ratio(samples, 16000),
     )
-

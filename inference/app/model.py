@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import math
 import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-
-import numpy as np
 
 from .alignment import (
     RecognizedWord,
@@ -29,7 +26,6 @@ class InvalidAudioError(RuntimeError):
 class SpeechEngine:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.processor: Any = None
         self.model: Any = None
         self.device = "cpu"
         self.ffmpeg_path: str | None = None
@@ -39,7 +35,7 @@ class SpeechEngine:
 
     @property
     def ready(self) -> bool:
-        return self.processor is not None and self.model is not None and self.ffmpeg_path is not None
+        return self.model is not None and self.ffmpeg_path is not None
 
     @property
     def busy(self) -> bool:
@@ -53,98 +49,24 @@ class SpeechEngine:
                 return
             try:
                 import torch
-                from transformers import AutoModelForCTC, AutoProcessor
+                from faster_whisper import WhisperModel
 
                 self.ffmpeg_path = resolve_ffmpeg(self.settings.ffmpeg_path)
                 if self.settings.device == "auto":
                     self.device = "cuda" if torch.cuda.is_available() else "cpu"
                 else:
                     self.device = self.settings.device
-                self.processor = AutoProcessor.from_pretrained(
+                compute_type = "float16" if self.device == "cuda" else "int8"
+                self.model = WhisperModel(
                     self.settings.model_id,
+                    device=self.device,
+                    compute_type=compute_type,
                     local_files_only=self.settings.local_files_only,
                 )
-                self.model = AutoModelForCTC.from_pretrained(
-                    self.settings.model_id,
-                    local_files_only=self.settings.local_files_only,
-                )
-                self.model.to(self.device)
-                self.model.eval()
                 self.load_error = None
-            except Exception as exc:  # keep health endpoint honest and available
-                self.processor = None
+            except Exception as exc:
                 self.model = None
                 self.load_error = f"{type(exc).__name__}: {exc}"
-
-    def _decode_words(self, logits: Any, duration_seconds: float, language: str) -> list[RecognizedWord]:
-        import torch
-
-        probabilities = torch.softmax(logits, dim=-1)
-        frame_confidence, frame_ids = torch.max(probabilities, dim=-1)
-        ids = frame_ids.detach().cpu().tolist()
-        confidences = frame_confidence.detach().cpu().tolist()
-        blank_id = self.model.config.pad_token_id
-        tokenizer = self.processor.tokenizer
-        delimiter = tokenizer.word_delimiter_token
-        frame_seconds = duration_seconds / max(1, len(ids))
-
-        token_segments: list[tuple[str, int, int, float]] = []
-        run_id = ids[0] if ids else blank_id
-        run_start = 0
-        run_confidences: list[float] = []
-
-        def flush(end_frame: int) -> None:
-            if run_id == blank_id or not run_confidences:
-                return
-            token = tokenizer.convert_ids_to_tokens(run_id)
-            if token in tokenizer.all_special_tokens and token != delimiter:
-                return
-            confidence = float(sum(run_confidences) / len(run_confidences))
-            token_segments.append((token, run_start, end_frame, confidence))
-
-        for index, (token_id, confidence) in enumerate(zip(ids, confidences)):
-            if token_id != run_id:
-                flush(index)
-                run_id = token_id
-                run_start = index
-                run_confidences = [confidence]
-            else:
-                run_confidences.append(confidence)
-        flush(len(ids))
-
-        words: list[RecognizedWord] = []
-        characters: list[str] = []
-        starts: list[int] = []
-        ends: list[int] = []
-        token_confidences: list[float] = []
-
-        def flush_word() -> None:
-            if not characters:
-                return
-            surface = normalize_word("".join(characters), language)
-            if surface:
-                geometric_confidence = math.exp(sum(math.log(max(value, 1e-8)) for value in token_confidences) / len(token_confidences))
-                words.append(RecognizedWord(
-                    text=surface,
-                    start_seconds=starts[0] * frame_seconds,
-                    end_seconds=ends[-1] * frame_seconds,
-                    confidence=float(geometric_confidence),
-                ))
-            characters.clear()
-            starts.clear()
-            ends.clear()
-            token_confidences.clear()
-
-        for token, start, end, confidence in token_segments:
-            if token == delimiter:
-                flush_word()
-                continue
-            characters.append(token)
-            starts.append(start)
-            ends.append(end)
-            token_confidences.append(confidence)
-        flush_word()
-        return words
 
     def analyze(self, source_path: Path, reference_text: str) -> dict[str, Any]:
         if not self.ready:
@@ -158,8 +80,7 @@ class SpeechEngine:
         if configured_language != "multilingual" and reference_language != configured_language:
             language_name = "İngilizce" if reference_language == "en" else "Türkçe"
             raise ModelUnavailableError(
-                f"Metin {language_name}, ancak yüklü ASR modeli '{configured_language}' dili için yapılandırılmış. "
-                "Uygun modeli YAZTEK_ASR_MODEL ve YAZTEK_ASR_MODEL_LANGUAGE ile seçmeden analiz yapılmadı."
+                f"Metin {language_name}, ancak yüklü ASR modeli '{configured_language}' dili için yapılandırılmış."
             )
         temp_root = Path(self.settings.temp_dir) if self.settings.temp_dir else None
         if temp_root:
@@ -183,13 +104,45 @@ class SpeechEngine:
             if audio.speech_ratio < self.settings.min_speech_ratio:
                 raise InvalidAudioError("Kayıtta yeterli konuşma kanıtı bulunamadı; analiz üretilmedi.")
 
-            import torch
+            language_arg = None if configured_language == "multilingual" else configured_language
+            segments, _ = self.model.transcribe(
+                audio.samples,
+                language=language_arg,
+                beam_size=1,
+                best_of=1,
+                temperature=0.0,
+                condition_on_previous_text=False,
+                word_timestamps=True,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 300},
+            )
 
-            inputs = self.processor(audio.samples, sampling_rate=audio.sample_rate, return_tensors="pt")
-            input_values = inputs.input_values.to(self.device)
-            with torch.inference_mode():
-                logits = self.model(input_values).logits[0]
-            recognized_words = self._decode_words(logits, audio.duration_seconds, reference_language)
+            recognized_words: list[RecognizedWord] = []
+            for segment in segments:
+                if not getattr(segment, "words", None):
+                    continue
+                for word_item in segment.words:
+                    parts = [
+                        normalize_word(part, reference_language)
+                        for part in word_item.word.split()
+                    ]
+                    parts = [part for part in parts if part]
+                    if not parts:
+                        continue
+                    start_s = float(word_item.start)
+                    end_s = max(start_s + 0.01, float(word_item.end))
+                    step = (end_s - start_s) / len(parts)
+                    prob = float(getattr(word_item, "probability", 0.85))
+                    for idx, part in enumerate(parts):
+                        recognized_words.append(
+                            RecognizedWord(
+                                text=part,
+                                start_seconds=start_s + idx * step,
+                                end_seconds=start_s + (idx + 1) * step,
+                                confidence=prob,
+                            )
+                        )
+
             if not recognized_words:
                 raise InvalidAudioError("ASR hiçbir kelime çözemedi; analiz üretilmedi.")
 
@@ -203,8 +156,8 @@ class SpeechEngine:
                 min_assessable_ratio=self.settings.min_assessable_ratio,
             )
             analysis.update({
-                "modelId": self.settings.model_id,
-                "modelArchitecture": "Wav2Vec2 XLS-R + CTC greedy decode",
+                "modelId": f"faster-whisper-{self.settings.model_id}",
+                "modelArchitecture": "Whisper Seq2Seq + Word Timestamps",
                 "modelLanguage": configured_language,
                 "sampleRate": audio.sample_rate,
                 "speechRatio": round(audio.speech_ratio, 4),
@@ -215,4 +168,3 @@ class SpeechEngine:
                 "audioRetained": False,
             })
             return analysis
-
