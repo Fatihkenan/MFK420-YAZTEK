@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using YAZTEK.API.DTOs;
 using YAZTEK.API.Services;
 
 namespace YAZTEK.API.Controllers
@@ -15,27 +16,24 @@ namespace YAZTEK.API.Controllers
         }
 
         [HttpPost]
+        [Consumes("multipart/form-data")]
         [RequestSizeLimit(26_214_400)]
         public async Task<IActionResult> Analyze(
-            [FromForm] IFormFile? audio,
-            [FromForm] string referenceText,
-            [FromForm] string? textId,
-            [FromForm] string? studentId,
-            [FromForm] bool consent,
+            [FromForm] ReadingAnalysisRequestDto request,
             CancellationToken cancellationToken)
         {
-            if (audio is null || audio.Length == 0)
+            if (request.Audio is null || request.Audio.Length == 0)
                 return BadRequest(new { detail = "Ses dosyası boş." });
 
-            if (string.IsNullOrWhiteSpace(referenceText))
+            if (string.IsNullOrWhiteSpace(request.ReferenceText))
                 return BadRequest(new { detail = "Referans metin boş olamaz." });
 
             var result = await _service.AnalyzeAndSaveAsync(
-                audio,
-                referenceText,
-                textId,
-                studentId,
-                consent,
+                request.Audio,
+                request.ReferenceText,
+                request.TextId,
+                request.StudentId,
+                request.Consent,
                 cancellationToken);
 
             return new ContentResult
