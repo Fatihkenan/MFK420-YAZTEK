@@ -42,6 +42,82 @@ namespace YAZTEK.API.Migrations
                     b.ToTable("Mentors");
                 });
 
+            modelBuilder.Entity("YAZTEK.API.Entities.ReadingAnalysis", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<double?>("AccuracyPercent")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("CorrectCount")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("CorrectWordsPerMinute")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("DurationSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("ErrorCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ExtraCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MissingCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ModelId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("PauseCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RawResultJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ReadingTextId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReferenceText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("RepeatCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("StudentId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StudentKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TextKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Transcript")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("UncertainCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ReadingAnalyses");
+                });
+
             modelBuilder.Entity("YAZTEK.API.Entities.ReadingText", b =>
                 {
                     b.Property<int>("Id")

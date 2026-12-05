@@ -32,6 +32,13 @@ builder.Services.AddScoped<IReadingTextService, ReadingTextService>();
 builder.Services.AddScoped<IMentorRepository, MentorRepository>();
 builder.Services.AddScoped<IMentorService, MentorService>();
 
+var inferenceBaseUrl = builder.Configuration["InferenceService:BaseUrl"] ?? "http://127.0.0.1:8000";
+builder.Services.AddHttpClient<IReadingAnalysisService, ReadingAnalysisService>(client =>
+{
+    client.BaseAddress = new Uri(inferenceBaseUrl);
+    client.Timeout = TimeSpan.FromMinutes(4);
+});
+
 builder.Services.AddDbContext<YaztekDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
