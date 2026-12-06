@@ -40,6 +40,8 @@ export const mapStudentFromApi = (item) => {
         age: item.age ?? 9,
         note: item.mentorNote || 'Henüz değerlendirme yapılmadı.',
         reportSharePermission: item.reportSharePermission ?? true,
+        assignedTextIds: Array.isArray(item.assignedTextIds) ? item.assignedTextIds.map(Number).filter(Boolean) : [],
+        practiceWords: Array.isArray(item.practiceWords) ? item.practiceWords : [],
         sessionCount: 0,
         last: 'henüz okuma yok',
         accuracy: 0,
@@ -103,11 +105,49 @@ export async function createStudent({ name, className = '3-A', age = 9, mentorNo
     return mapStudentFromApi(data);
 }
 
+export async function deleteStudent(studentId) {
+    const response = await fetch(`${API_BASE_URL}/api/Students/${studentId}`, {
+        method: 'DELETE',
+    });
+    await parseJson(response);
+    return true;
+}
+
 export async function updateStudentMentorNote(studentId, mentorNote) {
     const response = await fetch(`${API_BASE_URL}/api/Students/${studentId}/mentor-note`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mentorNote }),
+    });
+    const data = await parseJson(response);
+    return mapStudentFromApi(data);
+}
+
+export async function updateStudentReportPermission(studentId, reportSharePermission) {
+    const response = await fetch(`${API_BASE_URL}/api/Students/${studentId}/report-permission`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reportSharePermission }),
+    });
+    const data = await parseJson(response);
+    return mapStudentFromApi(data);
+}
+
+export async function updateStudentAssignedTexts(studentId, assignedTextIds) {
+    const response = await fetch(`${API_BASE_URL}/api/Students/${studentId}/assigned-texts`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assignedTextIds }),
+    });
+    const data = await parseJson(response);
+    return mapStudentFromApi(data);
+}
+
+export async function updateStudentPracticeWords(studentId, practiceWords) {
+    const response = await fetch(`${API_BASE_URL}/api/Students/${studentId}/practice-words`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ practiceWords }),
     });
     const data = await parseJson(response);
     return mapStudentFromApi(data);

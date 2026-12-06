@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 
+const skillLabels = {
+    main_idea: 'Ana fikir',
+    key_detail: 'Önemli bilgi',
+    cause_effect: 'Neden-sonuç',
+    inference: 'Çıkarım',
+    character_event_relationship: 'Karakter / olay',
+    context_meaning: 'Bağlamdan anlam',
+    general_evaluation: 'Genel değerlendirme',
+};
+
 const parseRawAnalysis = (rawJson) => {
     if (!rawJson) return null;
     try {
@@ -59,9 +69,61 @@ const resolveTextTitle = (analysis, texts) => {
     return snippet ? `${snippet}…` : 'Okuma metni';
 };
 
+function ComprehensionHistoryCard({ attempts }) {
+    return (
+        <div className="kart">
+            <h3 className="kart-baslik">Geçmiş anlama testlerin ({attempts.length})</h3>
+            <p className="kart-alt">Her testte hangi becerilerde doğru (✓) veya yanlış (✗) yaptığının özeti.</p>
+            {attempts.length === 0 ? (
+                <p className="bos-durum">Henüz tamamlanmış bir anlama testin bulunmuyor.</p>
+            ) : (
+                <div className="metin-yonetim-listesi">
+                    {attempts.slice(0, 8).map((attempt) => (
+                        <div
+                            className="metin-yonetim-satiri"
+                            key={attempt.id}
+                            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}
+                        >
+                            <span style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                <strong>{attempt.textTitle || 'Okuma metni'}</strong>
+                                <small>
+                                    {formatDate(attempt.submittedAt || attempt.createdAt)} ·{' '}
+                                    <b>{Number(attempt.totalScore ?? 0).toLocaleString('tr-TR')} / {attempt.maxScore ?? 7}</b>
+                                </small>
+                            </span>
+                            {attempt.skills?.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                    {attempt.skills.map((skill) => {
+                                        const label = skillLabels[skill.skill] ?? skill.skill;
+                                        const max = skill.maximum || 1;
+                                        const isCorrect = Number(skill.score) >= max;
+                                        const isPartial = !isCorrect && Number(skill.score) > 0;
+                                        const statusCss = isCorrect ? 'okundu' : isPartial ? 'duraksama' : 'hata';
+                                        const mark = isCorrect ? '✓' : isPartial ? '≈' : '✗';
+                                        return (
+                                            <span
+                                                className={`analiz-durum ${statusCss}`}
+                                                key={`${attempt.id}-${skill.skill}`}
+                                                title={`${label}: ${isCorrect ? 'Doğru' : isPartial ? 'Kısmen doğru' : 'Yanlış'}`}
+                                            >
+                                                {label} {mark}
+                                            </span>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function ReportPanel({
     studentProfile,
     analyses = [],
+    comprehensionAttempts = [],
     texts = [],
     onSelectText,
     onNavigate,
@@ -199,14 +261,17 @@ export default function ReportPanel({
 
     if (!activeAnalysis) {
         return (
-            <div className="kart">
-                <h3 className="kart-baslik">Henüz kayıtlı okuma raporun yok</h3>
-                <p className="kart-alt">
-                    İlk okumanı tamamladığında doğruluk oranın, okuma hızın, hata dökümün ve gelişim grafiğin burada otomatik olarak oluşacak.
-                </p>
-                <button className="buton birincil" type="button" onClick={() => onNavigate?.('okuma')}>
-                    Okuma ekranına git
-                </button>
+            <div className="izgara" style={{ gap: '16px' }}>
+                <div className="kart">
+                    <h3 className="kart-baslik">Henüz kayıtlı okuma raporun yok</h3>
+                    <p className="kart-alt">
+                        İlk okumanı tamamladığında doğruluk oranın, okuma hızın, hata dökümün ve gelişim grafiğin burada otomatik olarak oluşacak.
+                    </p>
+                    <button className="buton birincil" type="button" onClick={() => onNavigate?.('okuma')}>
+                        Okuma ekranına git
+                    </button>
+                </div>
+                {comprehensionAttempts.length > 0 && <ComprehensionHistoryCard attempts={comprehensionAttempts} />}
             </div>
         );
     }
@@ -217,13 +282,20 @@ export default function ReportPanel({
         + (activeAnalysis.errorCount ?? 0)
         + (activeAnalysis.missingCount ?? 0)
         + (activeAnalysis.uncertainCount ?? 0);
-    const fluencyIssues = (activeAnalysis.pauseCount ?? 0) + (activeAnalysis.repeatCount ?? 0);
+
+    const latestComprehension = comprehensionAttempts[0];
+    const comprehensionValue = latestComprehension?.totalScore != null
+        ? Number(latestComprehension.totalScore).toLocaleString('tr-TR')
+        : '—';
+    const comprehensionNote = latestComprehension?.totalScore != null
+        ? `${comprehensionAttempts.length} anlama testi · ${latestComprehension.textTitle}`
+        : 'Henüz anlama testi çözülmedi';
 
     const reportMetrics = [
         ['Doğruluk', String(accuracy), ' %', levelNoteFor(accuracy)],
         ['Hız', String(speed), ' k/dk', speedNoteFor(speed)],
-        ['Doğru kelime', String(activeAnalysis.correctCount ?? 0), totalWords ? ` / ${totalWords}` : '', `Hata: ${activeAnalysis.errorCount ?? 0} · Eksik: ${activeAnalysis.missingCount ?? 0}`],
-        ['Duraksama / Tekrar', String(fluencyIssues), '', `Duraksama: ${activeAnalysis.pauseCount ?? 0} · Tekrar: ${activeAnalysis.repeatCount ?? 0}`],
+        ['Anlama', comprehensionValue, latestComprehension ? ' / 7' : '', comprehensionNote],
+        ['Doğru kelime', String(activeAnalysis.correctCount ?? 0), totalWords ? ` / ${totalWords}` : '', `Duraksama: ${activeAnalysis.pauseCount ?? 0} · Tekrar: ${activeAnalysis.repeatCount ?? 0}`],
     ];
 
     const openTextForReading = (textId) => {
@@ -291,6 +363,8 @@ export default function ReportPanel({
                         ))}
                     </div>
                 </div>
+
+                <ComprehensionHistoryCard attempts={comprehensionAttempts} />
             </div>
 
             <div className="izgara yan-kolon">

@@ -13,4 +13,6 @@ public class StudentDto
     public string MentorNote { get; set; } = string.Empty;
     public bool ReportSharePermission { get; set; }
     public DateTime CreatedAt { get; set; }
+    public List<int> AssignedTextIds { get; set; } = new();
+    public List<string> PracticeWords { get; set; } = new();
 }

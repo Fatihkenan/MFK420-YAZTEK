@@ -1,7 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 const emptyStudent = { name: '', className: '3-B', age: '9' };
 const emptyText = { title: '', level: 'Orta', grade: '3. sınıf', content: '', focusWords: '', mentorNote: '' };
+const emptyList = [];
+
+const skillLabels = {
+    main_idea: 'Ana fikir',
+    key_detail: 'Önemli bilgi',
+    cause_effect: 'Neden-sonuç',
+    inference: 'Çıkarım',
+    character_event_relationship: 'Karakter / olay',
+    context_meaning: 'Bağlamdan anlam',
+    general_evaluation: 'Genel değerlendirme',
+};
 
 const formatDate = (isoDate) => {
     if (!isoDate) return '—';
@@ -15,6 +26,76 @@ const formatDate = (isoDate) => {
     });
 };
 
+const formatDuration = (seconds) => {
+    const total = Math.max(0, Math.round(seconds ?? 0));
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return mins > 0 ? `${mins} dk ${secs} sn` : `${secs} sn`;
+};
+
+const classifyLevel = (accuracy) => {
+    if (accuracy >= 96) return { label: 'Bağımsız', className: 'bagimsiz' };
+    if (accuracy >= 90) return { label: 'Öğretimsel', className: 'ogretimsel' };
+    return { label: 'Destek', className: 'destek' };
+};
+
+const parseRawAnalysis = (rawJson) => {
+    if (!rawJson) return null;
+    try {
+        return typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+    } catch {
+        return null;
+    }
+};
+
+const extractErrorItems = (parsedRaw) => {
+    if (!parsedRaw) return [];
+    const items = [];
+    for (const word of parsedRaw.words ?? []) {
+        if (word.status === 'correct') continue;
+        if (word.status === 'error') {
+            items.push({
+                key: `w-${word.index}`,
+                type: 'Yanlış',
+                detail: <><code>{word.reference}</code> → <code>{word.recognized ?? 'algılanmadı'}</code></>,
+            });
+        } else if (word.status === 'missing') {
+            items.push({
+                key: `w-${word.index}`,
+                type: 'Eksik',
+                detail: <><code>{word.reference}</code> atlandı</>,
+            });
+        } else if (word.status === 'repeat') {
+            items.push({
+                key: `w-${word.index}`,
+                type: 'Tekrar',
+                detail: <><code>{word.reference}</code> tekrar edildi</>,
+            });
+        } else if (word.status === 'pause') {
+            const ms = Math.round((word.effectiveDurationSeconds ?? word.durationSeconds ?? 0) * 1000);
+            items.push({
+                key: `w-${word.index}`,
+                type: 'Süre',
+                detail: <><code>{word.reference}</code> {ms > 0 ? `${ms} ms sürdü` : 'uzun duraksama'}</>,
+            });
+        } else if (word.status === 'uncertain') {
+            items.push({
+                key: `w-${word.index}`,
+                type: 'Belirsiz',
+                detail: <><code>{word.reference}</code> düşük güven ({word.recognized ?? 'belirsiz'})</>,
+            });
+        }
+    }
+    for (const [idx, extra] of (parsedRaw.extraWords ?? []).entries()) {
+        items.push({
+            key: `extra-${idx}`,
+            type: 'Fazladan',
+            detail: <><code>{extra.recognized}</code> fazladan okundu</>,
+        });
+    }
+    return items.slice(0, 10);
+};
+
 const resolveTextTitle = (analysis, texts) => {
     const matched = texts.find(
         (t) => (analysis.readingTextId != null && String(t.id) === String(analysis.readingTextId))
@@ -25,15 +106,34 @@ const resolveTextTitle = (analysis, texts) => {
     return snippet ? `${snippet}…` : 'Okuma metni';
 };
 
-export default function MentorPanel({ texts, students, onAddText, onDeleteText, onAddStudent, onUpdateStudentNote }) {
+export default function MentorPanel({
+    texts,
+    students,
+    onAddText,
+    onDeleteText,
+    onAddStudent,
+    onDeleteStudent,
+    onUpdateStudentNote,
+    onUpdateReportPermission,
+    onUpdateAssignedTexts,
+    onUpdatePracticeWords,
+}) {
     const [selectedId, setSelectedId] = useState(students[0]?.id ?? '');
-    const [permission, setPermission] = useState(true);
+    const [selectedAnalysisId, setSelectedAnalysisId] = useState(null);
+    const [detailTab, setDetailTab] = useState('okuma');
     const [studentForm, setStudentForm] = useState(emptyStudent);
     const [textForm, setTextForm] = useState(emptyText);
     const [noteDraft, setNoteDraft] = useState('');
+    const [activeTool, setActiveTool] = useState(null);
+    const [assignedDraft, setAssignedDraft] = useState([]);
+    const [wordInput, setWordInput] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
+
     const selected = students.find((student) => student.id === selectedId);
+    const canViewDetails = selected?.reportSharePermission ?? true;
+    const studentAnalyses = selected?.analyses ?? emptyList;
+    const studentTests = selected?.comprehensionAttempts ?? emptyList;
 
     useEffect(() => {
         if (!selected && students[0]) setSelectedId(students[0].id);
@@ -41,7 +141,49 @@ export default function MentorPanel({ texts, students, onAddText, onDeleteText, 
 
     useEffect(() => {
         setNoteDraft(selected?.note ?? '');
-    }, [selected?.id, selected?.note]);
+        setAssignedDraft(selected?.assignedTextIds ?? []);
+        setWordInput('');
+        setActiveTool(null);
+        setDetailTab('okuma');
+    }, [selected?.id, selected?.note, selected?.assignedTextIds]);
+
+    useEffect(() => {
+        if (!studentAnalyses.some((item) => item.id === selectedAnalysisId)) {
+            setSelectedAnalysisId(studentAnalyses[0]?.id ?? null);
+        }
+    }, [selected?.id, studentAnalyses, selectedAnalysisId]);
+
+    const activeAnalysisIndex = useMemo(() => {
+        const idx = studentAnalyses.findIndex((item) => item.id === selectedAnalysisId);
+        return idx >= 0 ? idx : 0;
+    }, [studentAnalyses, selectedAnalysisId]);
+
+    const activeAnalysis = studentAnalyses[activeAnalysisIndex] ?? null;
+
+    const activeErrorItems = useMemo(
+        () => extractErrorItems(parseRawAnalysis(activeAnalysis?.rawResultJson)),
+        [activeAnalysis?.rawResultJson],
+    );
+
+    const displayedAccuracy = activeAnalysis
+        ? Math.round(activeAnalysis.accuracyPercent ?? 0)
+        : (selected?.accuracy ?? 0);
+    const displayedSpeed = activeAnalysis
+        ? Math.round(activeAnalysis.correctWordsPerMinute ?? 0)
+        : (selected?.speed ?? 0);
+    const activeLevel = activeAnalysis ? classifyLevel(displayedAccuracy) : null;
+
+    const goOlderAnalysis = () => {
+        if (activeAnalysisIndex < studentAnalyses.length - 1) {
+            setSelectedAnalysisId(studentAnalyses[activeAnalysisIndex + 1].id);
+        }
+    };
+
+    const goNewerAnalysis = () => {
+        if (activeAnalysisIndex > 0) {
+            setSelectedAnalysisId(studentAnalyses[activeAnalysisIndex - 1].id);
+        }
+    };
 
     const addStudent = async (event) => {
         event.preventDefault();
@@ -58,6 +200,34 @@ export default function MentorPanel({ texts, students, onAddText, onDeleteText, 
         }
     };
 
+    const removeStudent = async (student) => {
+        if (!onDeleteStudent) return;
+        if (!window.confirm(`“${student.name}” öğrencisini silmek istediğine emin misin?`)) return;
+        setBusy(true);
+        try {
+            await onDeleteStudent(student.id);
+            setNotice(`“${student.name}” öğrencisi silindi.`);
+        } catch (error) {
+            setNotice(`Öğrenci silinemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const togglePermission = async () => {
+        if (!selected || !onUpdateReportPermission) return;
+        setBusy(true);
+        try {
+            const next = !canViewDetails;
+            await onUpdateReportPermission(selected.id, next);
+            setNotice(`${selected.name} için rapor paylaşım izni ${next ? 'açıldı' : 'kapatıldı'}.`);
+        } catch (error) {
+            setNotice(`İzin güncellenemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const saveMentorNote = async () => {
         if (!selected || !onUpdateStudentNote) return;
         setBusy(true);
@@ -66,6 +236,66 @@ export default function MentorPanel({ texts, students, onAddText, onDeleteText, 
             setNotice(`${selected.name} için mentör notu kaydedildi.`);
         } catch (error) {
             setNotice(`Not kaydedilemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const toggleAssignedId = (textId) => {
+        const numericId = Number(textId);
+        setAssignedDraft((current) => (
+            current.includes(numericId)
+                ? current.filter((id) => id !== numericId)
+                : [...current, numericId]
+        ));
+    };
+
+    const saveAssignedTexts = async (idsToSave = assignedDraft) => {
+        if (!selected || !onUpdateAssignedTexts) return;
+        setBusy(true);
+        try {
+            await onUpdateAssignedTexts(selected.id, idsToSave);
+            setNotice(
+                idsToSave.length > 0
+                    ? `${selected.name} için ${idsToSave.length} metin atandı.`
+                    : `${selected.name} için tüm metinler görünür yapıldı.`,
+            );
+            setActiveTool(null);
+        } catch (error) {
+            setNotice(`Metin ataması kaydedilemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const addPracticeWords = async () => {
+        if (!selected || !onUpdatePracticeWords) return;
+        const incoming = wordInput.split(',').map((w) => w.trim()).filter(Boolean);
+        if (incoming.length === 0) return;
+        const merged = Array.from(new Set([...(selected.practiceWords ?? []), ...incoming]));
+        setBusy(true);
+        try {
+            await onUpdatePracticeWords(selected.id, merged);
+            setWordInput('');
+            setNotice(`${selected.name} için tekrar kelimeleri kaydedildi.`);
+        } catch (error) {
+            setNotice(`Kelimeler kaydedilemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const removePracticeWord = async (wordToRemove) => {
+        if (!selected || !onUpdatePracticeWords) return;
+        const remaining = (selected.practiceWords ?? []).filter(
+            (w) => w.toLocaleLowerCase('tr-TR') !== wordToRemove.toLocaleLowerCase('tr-TR'),
+        );
+        setBusy(true);
+        try {
+            await onUpdatePracticeWords(selected.id, remaining);
+            setNotice(`“${wordToRemove}” tekrar listesinden kaldırıldı.`);
+        } catch (error) {
+            setNotice(`Kelime kaldırılamadı: ${error.message}`);
         } finally {
             setBusy(false);
         }
@@ -107,69 +337,412 @@ export default function MentorPanel({ texts, students, onAddText, onDeleteText, 
 
     return (
         <section className="izgara iki" aria-label="Mentör paneli">
+            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Yönetimi */}
             <div className="izgara yan-kolon">
                 <div className="kart">
                     <h3 className="kart-baslik">Öğrenciler · {students.length} kayıt</h3>
                     <p className="kart-alt">Bir öğrenci seç, sağdaki panel güncellensin.</p>
-                    {students.length > 0 && <div className="ogrenci-baslik gizle-mobil"><span className="mini-etiket">Öğrenci</span><span className="mini-etiket">Doğruluk</span><span className="mini-etiket">Hız</span><span className="mini-etiket">Düzey</span></div>}
-                    {students.map((student) => (
-                        <button className="ogrenci-satir" type="button" aria-current={selectedId === student.id} onClick={() => setSelectedId(student.id)} key={student.id}>
-                            <span className="ogrenci-ad">{student.name}<small>{student.className} · Son okuma: {student.last}</small></span>
-                            <span className="gizle-mobil"><span className="mini-olcek"><i style={{ width: `${student.accuracy}%`, background: student.accuracyColor }} /></span></span>
-                            <span className="gizle-mobil"><span className="mini-olcek"><i style={{ width: `${Math.min(100, (student.speed / 140) * 100)}%`, background: 'var(--indigo)' }} /></span></span>
-                            <span className={`durum ${student.levelClass}`}>{student.level}</span>
-                        </button>
-                    ))}
-                    {students.length === 0 && <p className="bos-durum">Henüz öğrenci yok. Aşağıdaki formdan ilk öğrencini oluştur.</p>}
-                    <p className="aciklama">Düzey eşikleri Akyol (2011) ölçütlerine göre hesaplanır: %96–100 bağımsız, %90–95 öğretimsel, %90 altı destek gerektirir.</p>
+                    {students.length > 0 && (
+                        <div className="ogrenci-baslik gizle-mobil">
+                            <span className="mini-etiket">Öğrenci</span>
+                            <span className="mini-etiket">Doğruluk</span>
+                            <span className="mini-etiket">Hız</span>
+                            <span className="mini-etiket">Düzey</span>
+                        </div>
+                    )}
+                    {students.map((student) => {
+                        const allowed = student.reportSharePermission ?? true;
+                        return (
+                            <button
+                                className="ogrenci-satir"
+                                type="button"
+                                aria-current={selectedId === student.id}
+                                onClick={() => setSelectedId(student.id)}
+                                key={student.id}
+                            >
+                                <span className="ogrenci-ad">
+                                    {student.name}
+                                    <small>{student.className} · Son okuma: {allowed ? student.last : `${student.sessionCount ?? 0} oturum`}</small>
+                                </span>
+                                <span className="gizle-mobil">
+                                    <span className="mini-olcek">
+                                        <i style={{ width: allowed ? `${student.accuracy}%` : '0%', background: student.accuracyColor }} />
+                                    </span>
+                                </span>
+                                <span className="gizle-mobil">
+                                    <span className="mini-olcek">
+                                        <i style={{ width: allowed ? `${Math.min(100, (student.speed / 140) * 100)}%` : '0%', background: 'var(--indigo)' }} />
+                                    </span>
+                                </span>
+                                <span className={`durum ${allowed ? student.levelClass : 'yeni'}`}>
+                                    {allowed ? student.level : 'Gizli'}
+                                </span>
+                            </button>
+                        );
+                    })}
+                    {students.length === 0 && (
+                        <p className="bos-durum">Henüz öğrenci yok. Aşağıdaki formdan ilk öğrencini oluştur.</p>
+                    )}
+                    <p className="aciklama">
+                        Düzey eşikleri Akyol (2011) ölçütlerine göre hesaplanır: %96–100 bağımsız, %90–95 öğretimsel, %90 altı destek gerektirir.
+                    </p>
                 </div>
 
                 <form className="kart yonetim-formu" onSubmit={addStudent}>
                     <h3 className="kart-baslik">Öğrenci oluştur</h3>
                     <p className="kart-alt">Listeye yalnızca senin eklediğin öğrenciler gelir.</p>
-                    <label>Ad soyad<input required value={studentForm.name} onChange={(event) => setStudentForm({ ...studentForm, name: event.target.value })} /></label>
+                    <label>
+                        Ad soyad
+                        <input required value={studentForm.name} onChange={(event) => setStudentForm({ ...studentForm, name: event.target.value })} />
+                    </label>
                     <div className="form-satir">
-                        <label>Sınıf<input required value={studentForm.className} onChange={(event) => setStudentForm({ ...studentForm, className: event.target.value })} /></label>
-                        <label>Yaş<input required min="5" max="18" type="number" value={studentForm.age} onChange={(event) => setStudentForm({ ...studentForm, age: event.target.value })} /></label>
+                        <label>
+                            Sınıf
+                            <input required value={studentForm.className} onChange={(event) => setStudentForm({ ...studentForm, className: event.target.value })} />
+                        </label>
+                        <label>
+                            Yaş
+                            <input required min="5" max="18" type="number" value={studentForm.age} onChange={(event) => setStudentForm({ ...studentForm, age: event.target.value })} />
+                        </label>
                     </div>
                     <button className="buton birincil" type="submit" disabled={busy}>Öğrenciyi ekle</button>
                 </form>
+
+                <form className="kart yonetim-formu" onSubmit={addText}>
+                    <h3 className="kart-baslik">Okuma metni oluştur</h3>
+                    <p className="kart-alt">Kaydedilen metin, Görevlerim ekranından seçilip Okuma ekranında açılır. Toplam {texts.length} metin var.</p>
+                    <label>
+                        Başlık
+                        <input required value={textForm.title} onChange={(event) => setTextForm({ ...textForm, title: event.target.value })} />
+                    </label>
+                    <div className="form-satir">
+                        <label>
+                            Düzey
+                            <select value={textForm.level} onChange={(event) => setTextForm({ ...textForm, level: event.target.value })}>
+                                <option>Kolay</option>
+                                <option>Orta</option>
+                                <option>Zor</option>
+                            </select>
+                        </label>
+                        <label>
+                            Sınıf
+                            <input required value={textForm.grade} onChange={(event) => setTextForm({ ...textForm, grade: event.target.value })} />
+                        </label>
+                    </div>
+                    <label>
+                        Metin
+                        <textarea
+                            required
+                            className="not-alani"
+                            value={textForm.content}
+                            onChange={(event) => setTextForm({ ...textForm, content: event.target.value })}
+                            placeholder="Cümleleri nokta ile ayırarak yaz…"
+                        />
+                    </label>
+                    <label>
+                        Dikkat edilecek kelimeler
+                        <input
+                            value={textForm.focusWords}
+                            onChange={(event) => setTextForm({ ...textForm, focusWords: event.target.value })}
+                            placeholder="virgülle, ayır"
+                        />
+                    </label>
+                    <label>
+                        Mentör notu
+                        <textarea
+                            className="not-alani kisa"
+                            value={textForm.mentorNote}
+                            onChange={(event) => setTextForm({ ...textForm, mentorNote: event.target.value })}
+                        />
+                    </label>
+                    <button className="buton birincil" type="submit" disabled={busy}>Metni kaydet</button>
+
+                    <div className="metin-yonetim-listesi" aria-label="Kayıtlı okuma metinleri">
+                        <h4>Kayıtlı metinler ({texts.length})</h4>
+                        <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '8px', paddingRight: '4px' }}>
+                            {texts.map((text) => (
+                                <div className="metin-yonetim-satiri" key={text.id}>
+                                    <span>
+                                        <strong>{text.title}</strong>
+                                        <small>{text.level} · {text.grade}</small>
+                                    </span>
+                                    <button
+                                        className="metin-sil"
+                                        type="button"
+                                        disabled={busy || texts.length <= 1}
+                                        aria-label={`${text.title} metnini sil`}
+                                        title={texts.length <= 1 ? 'En az bir okuma metni kalmalıdır' : 'Metni sil'}
+                                        onClick={() => deleteText(text)}
+                                    >
+                                        Sil
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </form>
             </div>
 
+            {/* SAĞ SÜTUN: Seçili Öğrenci Performansı (Sekmeli) + İzin + Geri Bildirim */}
             <div className="izgara yan-kolon">
+                {notice && (
+                    <div className="kart" style={{ padding: '12px 16px' }} role="status">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                            <span className="form-bildirim" style={{ margin: 0 }}>{notice}</span>
+                            <button
+                                type="button"
+                                className="metin-sil"
+                                aria-label="Bildirimi kapat"
+                                onClick={() => setNotice('')}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 {selected ? (
                     <>
                         <div className="kart">
-                            <h3 className="kart-baslik">{selected.name}</h3>
-                            <p className="kart-alt">{selected.className} · {selected.age} yaş · {selected.sessionCount ?? 0} oturum tamamlandı</p>
-                            <div className="izgara uc mini-aralik">
-                                <dl className="metrik"><dt>Doğruluk</dt><dd>{selected.accuracy}<small>%</small></dd></dl>
-                                <dl className="metrik"><dt>Hız</dt><dd>{selected.speed}</dd></dl>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                <h3 className="kart-baslik" style={{ margin: 0 }}>{selected.name}</h3>
+                                <button
+                                    className="metin-sil"
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => removeStudent(selected)}
+                                >
+                                    Öğrenciyi sil
+                                </button>
+                            </div>
+                            <p className="kart-alt">
+                                {selected.className} · {selected.age} yaş · {selected.sessionCount ?? 0} oturum ·{' '}
+                                {selected.assignedTextIds?.length ? `${selected.assignedTextIds.length} özel metin` : 'Tüm metinler açık'}
+                            </p>
+
+                            <div className="izgara dort mini-aralik">
+                                <dl className="metrik"><dt>Doğruluk</dt><dd>{canViewDetails ? <>{displayedAccuracy}<small>%</small></> : '—'}</dd></dl>
+                                <dl className="metrik"><dt>Hız</dt><dd>{canViewDetails ? displayedSpeed : '—'}</dd></dl>
+                                <dl className="metrik"><dt>Anlama</dt><dd>{canViewDetails ? <>{selected.comprehension ?? 0}<small>/7</small></> : '—'}</dd></dl>
                                 <dl className="metrik"><dt>Oturum</dt><dd>{selected.sessionCount ?? 0}</dd></dl>
                             </div>
+
                             <p className="ogrenci-notu">{selected.note}</p>
-                            {selected.analyses?.length > 0 && (
-                                <div className="metin-yonetim-listesi" aria-label="Öğrencinin son okumaları">
-                                    <h4>Son okumalar</h4>
-                                    {selected.analyses.slice(0, 5).map((item) => (
-                                        <div className="metin-yonetim-satiri" key={item.id}>
-                                            <span>
-                                                <strong>{resolveTextTitle(item, texts)}</strong>
-                                                <small>
-                                                    {formatDate(item.createdAt)} · Doğruluk %{Math.round(item.accuracyPercent ?? 0)} · {Math.round(item.correctWordsPerMinute ?? 0)} kel/dk · Hata {item.errorCount ?? 0}
-                                                </small>
-                                            </span>
+
+                            {!canViewDetails ? (
+                                <p className="bos-durum">Rapor paylaşım izni kapalı olduğu için ayrıntılı okuma ve test kayıtları gizlendi.</p>
+                            ) : (
+                                <>
+                                    {/* Sekme Geçiş Çubuğu */}
+                                    <div
+                                        role="tablist"
+                                        aria-label="Öğrenci performans sekmeleri"
+                                        style={{
+                                            display: 'flex',
+                                            gap: '8px',
+                                            marginTop: '14px',
+                                            paddingTop: '12px',
+                                            borderTop: '1px solid var(--cizgi, #E3EAF6)',
+                                        }}
+                                    >
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={detailTab === 'okuma'}
+                                            className={detailTab === 'okuma' ? 'buton birincil' : 'buton ikincil'}
+                                            style={{ flex: 1, padding: '8px 12px', fontSize: '0.86rem' }}
+                                            onClick={() => setDetailTab('okuma')}
+                                        >
+                                            Okuma geçmişi ({studentAnalyses.length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={detailTab === 'anlama'}
+                                            className={detailTab === 'anlama' ? 'buton birincil' : 'buton ikincil'}
+                                            style={{ flex: 1, padding: '8px 12px', fontSize: '0.86rem' }}
+                                            onClick={() => setDetailTab('anlama')}
+                                        >
+                                            Anlama testleri ({studentTests.length})
+                                        </button>
+                                    </div>
+
+                                    {/* SEKME 1: Okuma Geçmişi ve Seçili Okuma Ayrıntısı */}
+                                    {detailTab === 'okuma' && (
+                                        <div style={{ marginTop: '12px' }}>
+                                            {!activeAnalysis ? (
+                                                <p className="bos-durum">Bu öğrencinin henüz tamamlanmış okuma oturumu yok.</p>
+                                            ) : (
+                                                <>
+                                                    <div
+                                                        style={{
+                                                            display: 'flex',
+                                                            justifyContent: 'space-between',
+                                                            alignItems: 'center',
+                                                            flexWrap: 'wrap',
+                                                            gap: '8px',
+                                                            padding: '8px 10px',
+                                                            borderRadius: '10px',
+                                                            background: 'var(--yuzey-2, #F4F7FC)',
+                                                        }}
+                                                    >
+                                                        <span style={{ fontSize: '0.86rem' }}>
+                                                            <strong>{resolveTextTitle(activeAnalysis, texts)}</strong>{' '}
+                                                            · {formatDate(activeAnalysis.createdAt)} · {formatDuration(activeAnalysis.durationSeconds)}{' '}
+                                                            {activeLevel && (
+                                                                <span className={`durum ${activeLevel.className}`} style={{ marginLeft: '6px' }}>
+                                                                    {activeLevel.label}
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                        {studentAnalyses.length > 1 && (
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                                <button
+                                                                    className="buton ikincil"
+                                                                    type="button"
+                                                                    style={{ padding: '4px 10px', fontSize: '0.8rem' }}
+                                                                    disabled={activeAnalysisIndex >= studentAnalyses.length - 1}
+                                                                    onClick={goOlderAnalysis}
+                                                                >
+                                                                    ← Eski
+                                                                </button>
+                                                                <small style={{ color: 'var(--soluk)' }}>
+                                                                    {studentAnalyses.length - activeAnalysisIndex} / {studentAnalyses.length}
+                                                                </small>
+                                                                <button
+                                                                    className="buton ikincil"
+                                                                    type="button"
+                                                                    style={{ padding: '4px 10px', fontSize: '0.8rem' }}
+                                                                    disabled={activeAnalysisIndex <= 0}
+                                                                    onClick={goNewerAnalysis}
+                                                                >
+                                                                    Yeni →
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    <p className="kart-alt" style={{ marginTop: '10px', marginBottom: '6px' }}>
+                                                        Doğru: <b>{activeAnalysis.correctCount ?? 0}</b> · Yanlış: <b>{activeAnalysis.errorCount ?? 0}</b> · Eksik: <b>{activeAnalysis.missingCount ?? 0}</b> · Duraksama: <b>{activeAnalysis.pauseCount ?? 0}</b> · Tekrar: <b>{activeAnalysis.repeatCount ?? 0}</b>
+                                                    </p>
+
+                                                    {activeErrorItems.length === 0 ? (
+                                                        <p className="kart-alt" style={{ margin: '4px 0' }}>Bu okumada belirgin kelime hatası tespit edilmedi.</p>
+                                                    ) : (
+                                                        <div style={{ maxHeight: '170px', overflowY: 'auto', paddingRight: '4px' }}>
+                                                            {activeErrorItems.map((item) => (
+                                                                <div className="hata-satir" key={item.key}>
+                                                                    <span className="hata-tur">{item.type}</span>
+                                                                    <span>{item.detail}</span>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+
+                                                    {activeAnalysis.transcript && (
+                                                        <details className="analiz-ayrinti" style={{ marginTop: '8px' }}>
+                                                            <summary>Model transkriptini gör</summary>
+                                                            <p style={{ margin: '6px 0 0' }}>{activeAnalysis.transcript}</p>
+                                                        </details>
+                                                    )}
+
+                                                    {studentAnalyses.length > 1 && (
+                                                        <div className="metin-yonetim-listesi" style={{ marginTop: '12px' }}>
+                                                            <h4>Tüm okumalar</h4>
+                                                            <div style={{ maxHeight: '190px', overflowY: 'auto', display: 'grid', gap: '8px', paddingRight: '4px' }}>
+                                                                {studentAnalyses.slice(0, 12).map((item) => {
+                                                                    const isSelected = activeAnalysis?.id === item.id;
+                                                                    return (
+                                                                        <div className="metin-yonetim-satiri" key={item.id}>
+                                                                            <span>
+                                                                                <strong>{resolveTextTitle(item, texts)}</strong>
+                                                                                <small>
+                                                                                    {formatDate(item.createdAt)} · %{Math.round(item.accuracyPercent ?? 0)} · {Math.round(item.correctWordsPerMinute ?? 0)} kel/dk · Hata {item.errorCount ?? 0}
+                                                                                </small>
+                                                                            </span>
+                                                                            <button
+                                                                                className={isSelected ? 'buton birincil' : 'buton ikincil'}
+                                                                                type="button"
+                                                                                style={{ padding: '4px 12px', fontSize: '0.8rem' }}
+                                                                                onClick={() => setSelectedAnalysisId(item.id)}
+                                                                            >
+                                                                                {isSelected ? 'Seçili' : 'İncele'}
+                                                                            </button>
+                                                                        </div>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </>
+                                            )}
                                         </div>
-                                    ))}
-                                </div>
+                                    )}
+
+                                    {/* SEKME 2: Anlama Testleri (Kaydırılabilir Özet Liste) */}
+                                    {detailTab === 'anlama' && (
+                                        <div style={{ marginTop: '12px' }}>
+                                            {studentTests.length === 0 ? (
+                                                <p className="bos-durum">Bu öğrencinin henüz tamamlanmış anlama testi yok.</p>
+                                            ) : (
+                                                <div style={{ maxHeight: '360px', overflowY: 'auto', display: 'grid', gap: '8px', paddingRight: '4px' }}>
+                                                    {studentTests.slice(0, 10).map((attempt) => (
+                                                        <div
+                                                            className="metin-yonetim-satiri"
+                                                            key={attempt.id}
+                                                            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}
+                                                        >
+                                                            <span style={{ width: '100%', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                                                                <strong>{attempt.textTitle || 'Okuma metni'}</strong>
+                                                                <small>
+                                                                    {formatDate(attempt.submittedAt || attempt.createdAt)} ·{' '}
+                                                                    <b>{Number(attempt.totalScore ?? 0).toLocaleString('tr-TR')} / {attempt.maxScore ?? 7}</b>
+                                                                </small>
+                                                            </span>
+                                                            {attempt.skills?.length > 0 && (
+                                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                                                                    {attempt.skills.map((skill) => {
+                                                                        const label = skillLabels[skill.skill] ?? skill.skill;
+                                                                        const max = skill.maximum || 1;
+                                                                        const isCorrect = Number(skill.score) >= max;
+                                                                        const isPartial = !isCorrect && Number(skill.score) > 0;
+                                                                        const statusCss = isCorrect ? 'okundu' : isPartial ? 'duraksama' : 'hata';
+                                                                        const mark = isCorrect ? '✓' : isPartial ? '≈' : '✗';
+                                                                        return (
+                                                                            <span className={`analiz-durum ${statusCss}`} key={`${attempt.id}-${skill.skill}`}>
+                                                                                {label} {mark}
+                                                                            </span>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </>
                             )}
                         </div>
+
                         <div className="kart">
                             <div className="izin-kutu">
-                                <div><strong>Rapor paylaşım izni {permission ? 'açık' : 'kapalı'}</strong>Öğrenci izni kapattığında ayrıntılı raporlar size görünmez; yalnızca oturum sayısı kalır.</div>
-                                <button className="anahtar" type="button" aria-pressed={permission} aria-label="Rapor paylaşım izni" onClick={() => setPermission((value) => !value)} />
+                                <div>
+                                    <strong>Rapor paylaşım izni {canViewDetails ? 'açık' : 'kapalı'}</strong>
+                                    Öğrenci izni kapattığında ayrıntılı raporlar size görünmez; yalnızca oturum sayısı kalır.
+                                </div>
+                                <button
+                                    className="anahtar"
+                                    type="button"
+                                    disabled={busy}
+                                    aria-pressed={canViewDetails}
+                                    aria-label="Rapor paylaşım izni"
+                                    onClick={togglePermission}
+                                />
                             </div>
                         </div>
+
                         <div className="kart">
                             <h3 className="kart-baslik">Geri bildirim yaz</h3>
                             <p className="kart-alt">Öğrencinin okuma ekranında görünür</p>
@@ -182,43 +755,92 @@ export default function MentorPanel({ texts, students, onAddText, onDeleteText, 
                             />
                             <div className="buton-sira">
                                 <button className="buton birincil" type="button" disabled={busy} onClick={saveMentorNote}>Notu gönder</button>
-                                <button className="buton ikincil" type="button">Metin ata</button>
-                                <button className="buton ikincil" type="button">Tekrar kelimesi ekle</button>
+                                <button
+                                    className="buton ikincil"
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setActiveTool((current) => (current === 'assign' ? null : 'assign'))}
+                                >
+                                    Metin ata
+                                </button>
+                                <button
+                                    className="buton ikincil"
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setActiveTool((current) => (current === 'words' ? null : 'words'))}
+                                >
+                                    Tekrar kelimesi ekle
+                                </button>
                             </div>
+
+                            {activeTool === 'assign' && (
+                                <div className="metin-yonetim-listesi" style={{ marginTop: '14px' }}>
+                                    <h4>{selected.name} için atanacak metinleri seç</h4>
+                                    {texts.map((text) => (
+                                        <label
+                                            key={text.id}
+                                            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0', cursor: 'pointer' }}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={assignedDraft.includes(Number(text.id))}
+                                                onChange={() => toggleAssignedId(text.id)}
+                                            />
+                                            <span><strong>{text.title}</strong> ({text.level} · {text.grade})</span>
+                                        </label>
+                                    ))}
+                                    <div className="buton-sira" style={{ marginTop: '10px' }}>
+                                        <button className="buton birincil" type="button" disabled={busy} onClick={() => saveAssignedTexts(assignedDraft)}>
+                                            Atamaları kaydet
+                                        </button>
+                                        <button className="buton ikincil" type="button" disabled={busy} onClick={() => saveAssignedTexts([])}>
+                                            Tüm metinleri aç
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeTool === 'words' && (
+                                <div className="metin-yonetim-listesi" style={{ marginTop: '14px' }}>
+                                    <h4>{selected.name} için tekrar kelimeleri</h4>
+                                    <div className="cip-sira" style={{ marginBottom: '10px' }}>
+                                        {(selected.practiceWords ?? []).length === 0 ? (
+                                            <span className="kart-alt">Henüz özel tekrar kelimesi eklenmedi.</span>
+                                        ) : (
+                                            selected.practiceWords.map((word) => (
+                                                <span className="cip duraksama" key={word}>
+                                                    <span className="cip-metin">{word}</span>{' '}
+                                                    <button
+                                                        type="button"
+                                                        disabled={busy}
+                                                        title="Kelimeyi kaldır"
+                                                        aria-label={`${word} kelimesini kaldır`}
+                                                        onClick={() => removePracticeWord(word)}
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </span>
+                                            ))
+                                        )}
+                                    </div>
+                                    <div className="form-satir">
+                                        <input
+                                            value={wordInput}
+                                            onChange={(event) => setWordInput(event.target.value)}
+                                            placeholder="sincap, palamut (virgülle ayır)"
+                                            aria-label="Eklenecek tekrar kelimeleri"
+                                        />
+                                        <button className="buton birincil" type="button" disabled={busy} onClick={addPracticeWords}>
+                                            Kelime ekle
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </>
-                ) : <div className="kart bos-durum">Öğrenci ayrıntılarını görmek için önce bir öğrenci oluştur.</div>}
-
-                <form className="kart yonetim-formu" onSubmit={addText}>
-                    <h3 className="kart-baslik">Okuma metni oluştur</h3>
-                    <p className="kart-alt">Kaydedilen metin, Görevlerim ekranından seçilip Okuma ekranında açılır. Toplam {texts.length} metin var.</p>
-                    <label>Başlık<input required value={textForm.title} onChange={(event) => setTextForm({ ...textForm, title: event.target.value })} /></label>
-                    <div className="form-satir">
-                        <label>Düzey<select value={textForm.level} onChange={(event) => setTextForm({ ...textForm, level: event.target.value })}><option>Kolay</option><option>Orta</option><option>Zor</option></select></label>
-                        <label>Sınıf<input required value={textForm.grade} onChange={(event) => setTextForm({ ...textForm, grade: event.target.value })} /></label>
-                    </div>
-                    <label>Metin<textarea required className="not-alani" value={textForm.content} onChange={(event) => setTextForm({ ...textForm, content: event.target.value })} placeholder="Cümleleri nokta ile ayırarak yaz…" /></label>
-                    <label>Dikkat edilecek kelimeler<input value={textForm.focusWords} onChange={(event) => setTextForm({ ...textForm, focusWords: event.target.value })} placeholder="virgülle, ayır" /></label>
-                    <label>Mentör notu<textarea className="not-alani kisa" value={textForm.mentorNote} onChange={(event) => setTextForm({ ...textForm, mentorNote: event.target.value })} /></label>
-                    <button className="buton birincil" type="submit" disabled={busy}>Metni kaydet</button>
-                    {notice && <p className="form-bildirim" role="status">{notice}</p>}
-                    <div className="metin-yonetim-listesi" aria-label="Kayıtlı okuma metinleri">
-                        <h4>Kayıtlı metinler</h4>
-                        {texts.map((text) => (
-                            <div className="metin-yonetim-satiri" key={text.id}>
-                                <span><strong>{text.title}</strong><small>{text.level} · {text.grade}</small></span>
-                                <button
-                                    className="metin-sil"
-                                    type="button"
-                                    disabled={busy || texts.length <= 1}
-                                    aria-label={`${text.title} metnini sil`}
-                                    title={texts.length <= 1 ? 'En az bir okuma metni kalmalıdır' : 'Metni sil'}
-                                    onClick={() => deleteText(text)}
-                                >Sil</button>
-                            </div>
-                        ))}
-                    </div>
-                </form>
+                ) : (
+                    <div className="kart bos-durum">Öğrenci ayrıntılarını görmek için önce bir öğrenci oluştur.</div>
+                )}
             </div>
         </section>
     );

@@ -31,6 +31,7 @@ builder.Services.AddScoped<IReadingTextRepository, ReadingTextRepository>();
 builder.Services.AddScoped<IReadingTextService, ReadingTextService>();
 builder.Services.AddScoped<IMentorRepository, MentorRepository>();
 builder.Services.AddScoped<IMentorService, MentorService>();
+builder.Services.AddScoped<IComprehensionService, ComprehensionService>();
 
 var inferenceBaseUrl = builder.Configuration["InferenceService:BaseUrl"] ?? "http://127.0.0.1:8000";
 builder.Services.AddHttpClient<IReadingAnalysisService, ReadingAnalysisService>(client =>

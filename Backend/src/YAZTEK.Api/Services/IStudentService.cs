@@ -10,4 +10,7 @@ public interface IStudentService
     Task UpdateStudentAsync(int id, CreateStudentDto updateStudentDto);
     Task DeleteStudentAsync(int id);
     Task<StudentDto?> UpdateMentorNoteAsync(int id, string mentorNote);
+    Task<StudentDto?> UpdateReportSharePermissionAsync(int id, bool reportSharePermission);
+    Task<StudentDto?> UpdateAssignedTextsAsync(int id, List<int> assignedTextIds);
+    Task<StudentDto?> UpdatePracticeWordsAsync(int id, List<string> practiceWords);
 }

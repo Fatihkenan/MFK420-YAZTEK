@@ -11,6 +11,8 @@
         public int Age { get; set; }
         public string MentorNote { get; set; } = "Henüz değerlendirme yapılmadı.";
         public bool ReportSharePermission { get; set; } = true;
+        public string AssignedTextIds { get; set; } = string.Empty;
+        public string PracticeWords { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 }

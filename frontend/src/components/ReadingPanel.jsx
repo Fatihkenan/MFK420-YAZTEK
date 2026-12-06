@@ -60,7 +60,9 @@ export default function ReadingPanel({
     selectedText,
     studentProfile,
     studentMentorNote,
+    studentPracticeWords = [],
     onAnalysisComplete,
+    onNavigate,
 }) {
     const activeMentorNote = studentMentorNote || selectedText.mentorNote;
     const sentences = useMemo(() => splitText(selectedText.content), [selectedText]);
@@ -69,6 +71,20 @@ export default function ReadingPanel({
         () => sentences.map((_, index) => sentences.slice(0, index).reduce((sum, sentence) => sum + sentence.length, 0)),
         [sentences],
     );
+    const combinedFocusWords = useMemo(() => {
+        const seen = new Set();
+        const list = [];
+        for (const rawWord of [...(studentPracticeWords ?? []), ...(selectedText.focusWords ?? [])]) {
+            const clean = String(rawWord ?? '').trim();
+            if (!clean) continue;
+            const key = clean.toLocaleLowerCase('tr-TR');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            list.push(clean);
+        }
+        return list;
+    }, [selectedText.focusWords, studentPracticeWords]);
+
     const [phase, setPhase] = useState('idle');
     const [message, setMessage] = useState('');
     const [consent, setConsent] = useState(false);
@@ -273,6 +289,16 @@ export default function ReadingPanel({
                         </div>
                         <div className="kayit-bilgi" id="kayitBilgi" aria-live="polite"><strong>{info[0]}</strong>{info[1]}</div>
                     </div>
+                    {phase === 'done' && (
+                        <div className="buton-sira" style={{ marginTop: '12px' }}>
+                            <button className="buton birincil" type="button" onClick={() => onNavigate?.('anlama')}>
+                                Bu metnin anlama testini çöz
+                            </button>
+                            <button className="buton ikincil" type="button" onClick={() => onNavigate?.('karne')}>
+                                Karnemi gör
+                            </button>
+                        </div>
+                    )}
                     <label className="kayit-izin">
                         <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
                         <span>Sesimin yalnızca bu okuma analizi için işlenmesine izin veriyorum. Ham kayıt analizden sonra silinir.</span>
@@ -316,20 +342,24 @@ export default function ReadingPanel({
                 <div className="blok-ara" />
                 <div className="kart">
                     <h3 className="kart-baslik">Bu metinde dikkat edeceğin kelimeler</h3>
-                    <p className="kart-alt">Öğretmenin ekledi · YAZTEK metne yerleştirdi</p>
-                    <div className="cip-sira">
-                        {selectedText.focusWords.map((word, index) => (
-                            <span className={`cip ${index < 2 ? 'duraksama' : ''}`} key={word}>
-                                <span className="cip-metin">{word}</span>{' '}
-                                <button
-                                    type="button"
-                                    title="Doğru okunuşunu dinle"
-                                    aria-label={`${word} kelimesinin doğru okunuşunu dinle`}
-                                    onClick={() => speakWord(word)}
-                                >▶</button>
-                            </span>
-                        ))}
-                    </div>
+                    <p className="kart-alt">Öğretmenin ekledi · Doğru okunuşunu dinlemek için ▶ butonuna dokun</p>
+                    {combinedFocusWords.length === 0 ? (
+                        <p className="bos-durum">Bu metin için henüz özel dikkat kelimesi eklenmedi.</p>
+                    ) : (
+                        <div className="cip-sira">
+                            {combinedFocusWords.map((word, index) => (
+                                <span className={`cip ${index < 2 ? 'duraksama' : ''}`} key={word}>
+                                    <span className="cip-metin">{word}</span>{' '}
+                                    <button
+                                        type="button"
+                                        title="Doğru okunuşunu dinle"
+                                        aria-label={`${word} kelimesinin doğru okunuşunu dinle`}
+                                        onClick={() => speakWord(word)}
+                                    >▶</button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
                 </div>
             </div>
             <ReadingMetrics stats={stats} />

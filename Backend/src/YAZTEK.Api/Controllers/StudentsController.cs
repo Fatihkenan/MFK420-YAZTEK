@@ -63,6 +63,36 @@ public class StudentsController : ControllerBase
         return Ok(updated);
     }
 
+    [HttpPut("{id}/report-permission")]
+    public async Task<IActionResult> UpdateReportPermission(int id, [FromBody] UpdateReportPermissionDto dto)
+    {
+        var updated = await _studentService.UpdateReportSharePermissionAsync(id, dto.ReportSharePermission);
+        if (updated == null)
+            return NotFound("Öğrenci bulunamadı.");
+
+        return Ok(updated);
+    }
+
+    [HttpPut("{id}/assigned-texts")]
+    public async Task<IActionResult> UpdateAssignedTexts(int id, [FromBody] UpdateAssignedTextsDto dto)
+    {
+        var updated = await _studentService.UpdateAssignedTextsAsync(id, dto.AssignedTextIds);
+        if (updated == null)
+            return NotFound("Öğrenci bulunamadı.");
+
+        return Ok(updated);
+    }
+
+    [HttpPut("{id}/practice-words")]
+    public async Task<IActionResult> UpdatePracticeWords(int id, [FromBody] UpdatePracticeWordsDto dto)
+    {
+        var updated = await _studentService.UpdatePracticeWordsAsync(id, dto.PracticeWords);
+        if (updated == null)
+            return NotFound("Öğrenci bulunamadı.");
+
+        return Ok(updated);
+    }
+
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete(int id)
     {

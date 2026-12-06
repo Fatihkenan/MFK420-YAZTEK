@@ -22,6 +22,75 @@ namespace YAZTEK.API.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("YAZTEK.API.Entities.ComprehensionAttempt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsFinal")
+                        .HasColumnType("boolean");
+
+                    b.Property<double>("MaxScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("QuestionsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ReadingTextId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("ReviewRequiredCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("StudentId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StudentKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("SubmittedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TextKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TextTitle")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double?>("TotalScore")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ComprehensionAttempts");
+                });
+
             modelBuilder.Entity("YAZTEK.API.Entities.Mentor", b =>
                 {
                     b.Property<int>("Id")
@@ -175,6 +244,10 @@ namespace YAZTEK.API.Migrations
                     b.Property<int>("Age")
                         .HasColumnType("integer");
 
+                    b.Property<string>("AssignedTextIds")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("ClassName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -194,6 +267,10 @@ namespace YAZTEK.API.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("MentorNote")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PracticeWords")
                         .IsRequired()
                         .HasColumnType("text");
 

@@ -42,6 +42,8 @@ public class StudentService : IStudentService
                 ? "Henüz değerlendirme yapılmadı."
                 : dto.MentorNote.Trim(),
             ReportSharePermission = true,
+            AssignedTextIds = string.Empty,
+            PracticeWords = string.Empty,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -95,11 +97,80 @@ public class StudentService : IStudentService
         return MapToDto(student);
     }
 
+    public async Task<StudentDto?> UpdateReportSharePermissionAsync(int id, bool reportSharePermission)
+    {
+        var student = await _repository.GetByIdAsync(id);
+        if (student is null) return null;
+
+        student.ReportSharePermission = reportSharePermission;
+        _repository.Update(student);
+        await _repository.SaveChangesAsync();
+
+        return MapToDto(student);
+    }
+
+    public async Task<StudentDto?> UpdateAssignedTextsAsync(int id, List<int> assignedTextIds)
+    {
+        var student = await _repository.GetByIdAsync(id);
+        if (student is null) return null;
+
+        var cleaned = (assignedTextIds ?? new List<int>())
+            .Where(x => x > 0)
+            .Distinct()
+            .ToList();
+
+        student.AssignedTextIds = string.Join(",", cleaned);
+        _repository.Update(student);
+        await _repository.SaveChangesAsync();
+
+        return MapToDto(student);
+    }
+
+    public async Task<StudentDto?> UpdatePracticeWordsAsync(int id, List<string> practiceWords)
+    {
+        var student = await _repository.GetByIdAsync(id);
+        if (student is null) return null;
+
+        var cleaned = (practiceWords ?? new List<string>())
+            .Select(w => w.Trim())
+            .Where(w => !string.IsNullOrWhiteSpace(w))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        student.PracticeWords = string.Join(",", cleaned);
+        _repository.Update(student);
+        await _repository.SaveChangesAsync();
+
+        return MapToDto(student);
+    }
+
     private static int ExtractGradeLevel(string? className)
     {
         if (string.IsNullOrWhiteSpace(className)) return 3;
         var match = Regex.Match(className, @"\d+");
         return match.Success && int.TryParse(match.Value, out var grade) ? Math.Clamp(grade, 1, 12) : 3;
+    }
+
+    private static List<int> ParseIntList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<int>();
+        var list = new List<int>();
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (int.TryParse(part.Trim(), out var value) && value > 0 && !list.Contains(value))
+                list.Add(value);
+        }
+        return list;
+    }
+
+    private static List<string> ParseStringList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        return raw.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => w.Trim())
+            .Where(w => !string.IsNullOrWhiteSpace(w))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static StudentDto MapToDto(Student s) => new()
@@ -113,6 +184,8 @@ public class StudentService : IStudentService
         Age = s.Age,
         MentorNote = s.MentorNote ?? string.Empty,
         ReportSharePermission = s.ReportSharePermission,
+        AssignedTextIds = ParseIntList(s.AssignedTextIds),
+        PracticeWords = ParseStringList(s.PracticeWords),
         CreatedAt = s.CreatedAt
     };
 }
