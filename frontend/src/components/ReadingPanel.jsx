@@ -47,7 +47,7 @@ function MicrophoneIcon() {
     );
 }
 
-export default function ReadingPanel({ selectedText }) {
+export default function ReadingPanel({ selectedText, studentProfile }) {
     const sentences = useMemo(() => splitText(selectedText.content), [selectedText]);
     const flatWords = useMemo(() => sentences.flat(), [sentences]);
     const offsets = useMemo(
@@ -78,6 +78,7 @@ export default function ReadingPanel({ selectedText }) {
                 blob,
                 referenceText: selectedText.content,
                 textId: selectedText.id,
+                studentId: studentProfile?.id,
                 consent,
                 signal: controller.signal,
             });
@@ -116,7 +117,7 @@ export default function ReadingPanel({ selectedText }) {
         } finally {
             requestControllerRef.current = null;
         }
-    }, [consent, flatWords.length, selectedText]);
+    }, [consent, flatWords.length, selectedText, studentProfile?.id]);
 
     const {
         isRecording,
@@ -287,7 +288,7 @@ export default function ReadingPanel({ selectedText }) {
                                                 <td>—</td>
                                                 <td>{word.recognized}</td>
                                                 <td><span className="analiz-durum hata">{word.status === 'uncertain' ? 'Emin değil' : 'Fazladan'}</span></td>
-                                                <td>%{Math.round(word.confidence * 100)} · {word.startSeconds}–{word.endSeconds} sn</td>
+                                                <td>%{Math.round(word.confidence * 100)} · {word.startSeconds}–${word.endSeconds} sn</td>
                                             </tr>
                                         ))}
                                     </tbody>
