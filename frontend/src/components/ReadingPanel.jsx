@@ -38,6 +38,15 @@ const statusLabel = {
     uncertain: 'Emin değil',
 };
 
+const speakWord = (word) => {
+    if (!window.speechSynthesis || !word) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(word);
+    utterance.lang = 'tr-TR';
+    utterance.rate = 0.85;
+    window.speechSynthesis.speak(utterance);
+};
+
 function MicrophoneIcon() {
     return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -47,7 +56,13 @@ function MicrophoneIcon() {
     );
 }
 
-export default function ReadingPanel({ selectedText, studentProfile }) {
+export default function ReadingPanel({
+    selectedText,
+    studentProfile,
+    studentMentorNote,
+    onAnalysisComplete,
+}) {
+    const activeMentorNote = studentMentorNote || selectedText.mentorNote;
     const sentences = useMemo(() => splitText(selectedText.content), [selectedText]);
     const flatWords = useMemo(() => sentences.flat(), [sentences]);
     const offsets = useMemo(
@@ -58,7 +73,7 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
     const [message, setMessage] = useState('');
     const [consent, setConsent] = useState(false);
     const [wordResults, setWordResults] = useState(() => Array(flatWords.length).fill(null));
-    const [stats, setStats] = useState(() => emptyStats(selectedText.mentorNote));
+    const [stats, setStats] = useState(() => emptyStats(activeMentorNote));
     const [analysisWarnings, setAnalysisWarnings] = useState([]);
     const [analysisDetails, setAnalysisDetails] = useState(null);
     const requestControllerRef = useRef(null);
@@ -96,7 +111,7 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
                 error: analysis.counts.errors + analysis.counts.missing + (analysis.counts.extra ?? 0),
                 restart: analysis.counts.wordLevelReturns,
                 uncertain: analysis.counts.uncertain,
-                mentorNote: selectedText.mentorNote,
+                mentorNote: activeMentorNote,
             });
             setAnalysisWarnings(analysis.warnings ?? []);
             setAnalysisDetails({
@@ -107,17 +122,18 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
                 words: analysis.words,
             });
             setPhase('done');
+            onAnalysisComplete?.();
         } catch (error) {
             if (error.name === 'AbortError') return;
             setPhase('error');
             setMessage(error.message || 'Ses analizi tamamlanamadı.');
             setWordResults(Array(flatWords.length).fill(null));
-            setStats(emptyStats(selectedText.mentorNote));
+            setStats(emptyStats(activeMentorNote));
             setAnalysisDetails(null);
         } finally {
             requestControllerRef.current = null;
         }
-    }, [consent, flatWords.length, selectedText, studentProfile?.id]);
+    }, [activeMentorNote, consent, flatWords.length, onAnalysisComplete, selectedText, studentProfile?.id]);
 
     const {
         isRecording,
@@ -132,10 +148,10 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
         setPhase('idle');
         setMessage('');
         setWordResults(Array(flatWords.length).fill(null));
-        setStats(emptyStats(selectedText.mentorNote));
+        setStats(emptyStats(activeMentorNote));
         setAnalysisWarnings([]);
         setAnalysisDetails(null);
-    }, [flatWords.length, selectedText.id, selectedText.mentorNote]);
+    }, [activeMentorNote, flatWords.length, selectedText.id]);
 
     useEffect(() => {
         if (recorderError) {
@@ -153,7 +169,7 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
             return;
         }
         setWordResults(Array(flatWords.length).fill(null));
-        setStats(emptyStats(selectedText.mentorNote));
+        setStats(emptyStats(activeMentorNote));
         setAnalysisWarnings([]);
         setAnalysisDetails(null);
         try {
@@ -288,7 +304,7 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
                                                 <td>—</td>
                                                 <td>{word.recognized}</td>
                                                 <td><span className="analiz-durum hata">{word.status === 'uncertain' ? 'Emin değil' : 'Fazladan'}</span></td>
-                                                <td>%{Math.round(word.confidence * 100)} · {word.startSeconds}–${word.endSeconds} sn</td>
+                                                <td>%{Math.round(word.confidence * 100)} · {word.startSeconds}–{word.endSeconds} sn</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -303,7 +319,15 @@ export default function ReadingPanel({ selectedText, studentProfile }) {
                     <p className="kart-alt">Öğretmenin ekledi · YAZTEK metne yerleştirdi</p>
                     <div className="cip-sira">
                         {selectedText.focusWords.map((word, index) => (
-                            <span className={`cip ${index < 2 ? 'duraksama' : ''}`} key={word}><span className="cip-metin">{word}</span> <button type="button" title="Doğru okunuşunu dinle" aria-label={`${word} kelimesinin doğru okunuşunu dinle`}>▶</button></span>
+                            <span className={`cip ${index < 2 ? 'duraksama' : ''}`} key={word}>
+                                <span className="cip-metin">{word}</span>{' '}
+                                <button
+                                    type="button"
+                                    title="Doğru okunuşunu dinle"
+                                    aria-label={`${word} kelimesinin doğru okunuşunu dinle`}
+                                    onClick={() => speakWord(word)}
+                                >▶</button>
+                            </span>
                         ))}
                     </div>
                 </div>

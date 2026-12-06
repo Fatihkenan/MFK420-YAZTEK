@@ -40,6 +40,7 @@ export const mapStudentFromApi = (item) => {
         age: item.age ?? 9,
         note: item.mentorNote || 'Henüz değerlendirme yapılmadı.',
         reportSharePermission: item.reportSharePermission ?? true,
+        sessionCount: 0,
         last: 'henüz okuma yok',
         accuracy: 0,
         speed: 0,
@@ -47,6 +48,7 @@ export const mapStudentFromApi = (item) => {
         level: 'Yeni',
         levelClass: 'yeni',
         accuracyColor: 'var(--cizgi)',
+        analyses: [],
     };
 };
 
@@ -142,4 +144,13 @@ export async function deleteReadingText(textId) {
     });
     await parseJson(response);
     return true;
+}
+
+export async function getReadingAnalyses(studentKey = null) {
+    const query = studentKey != null && String(studentKey).trim()
+        ? `?studentKey=${encodeURIComponent(String(studentKey).trim())}`
+        : '';
+    const response = await fetch(`${API_BASE_URL}/api/reading-analysis${query}`);
+    const data = await parseJson(response);
+    return Array.isArray(data) ? data : [];
 }

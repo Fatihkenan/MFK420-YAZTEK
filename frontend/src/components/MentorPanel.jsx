@@ -3,6 +3,28 @@ import { useEffect, useState } from 'react';
 const emptyStudent = { name: '', className: '3-B', age: '9' };
 const emptyText = { title: '', level: 'Orta', grade: '3. sınıf', content: '', focusWords: '', mentorNote: '' };
 
+const formatDate = (isoDate) => {
+    if (!isoDate) return '—';
+    const date = new Date(isoDate);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleString('tr-TR', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+};
+
+const resolveTextTitle = (analysis, texts) => {
+    const matched = texts.find(
+        (t) => (analysis.readingTextId != null && String(t.id) === String(analysis.readingTextId))
+            || String(t.id) === String(analysis.textKey),
+    );
+    if (matched) return matched.title;
+    const snippet = (analysis.referenceText || '').split(/\s+/).slice(0, 4).join(' ');
+    return snippet ? `${snippet}…` : 'Okuma metni';
+};
+
 export default function MentorPanel({ texts, students, onAddText, onDeleteText, onAddStudent, onUpdateStudentNote }) {
     const [selectedId, setSelectedId] = useState(students[0]?.id ?? '');
     const [permission, setPermission] = useState(true);
@@ -119,13 +141,28 @@ export default function MentorPanel({ texts, students, onAddText, onDeleteText, 
                     <>
                         <div className="kart">
                             <h3 className="kart-baslik">{selected.name}</h3>
-                            <p className="kart-alt">{selected.className} · {selected.age} yaş · 0 oturum tamamlandı</p>
+                            <p className="kart-alt">{selected.className} · {selected.age} yaş · {selected.sessionCount ?? 0} oturum tamamlandı</p>
                             <div className="izgara uc mini-aralik">
                                 <dl className="metrik"><dt>Doğruluk</dt><dd>{selected.accuracy}<small>%</small></dd></dl>
                                 <dl className="metrik"><dt>Hız</dt><dd>{selected.speed}</dd></dl>
-                                <dl className="metrik"><dt>Anlama</dt><dd>{selected.comprehension}<small>/7</small></dd></dl>
+                                <dl className="metrik"><dt>Oturum</dt><dd>{selected.sessionCount ?? 0}</dd></dl>
                             </div>
                             <p className="ogrenci-notu">{selected.note}</p>
+                            {selected.analyses?.length > 0 && (
+                                <div className="metin-yonetim-listesi" aria-label="Öğrencinin son okumaları">
+                                    <h4>Son okumalar</h4>
+                                    {selected.analyses.slice(0, 5).map((item) => (
+                                        <div className="metin-yonetim-satiri" key={item.id}>
+                                            <span>
+                                                <strong>{resolveTextTitle(item, texts)}</strong>
+                                                <small>
+                                                    {formatDate(item.createdAt)} · Doğruluk %{Math.round(item.accuracyPercent ?? 0)} · {Math.round(item.correctWordsPerMinute ?? 0)} kel/dk · Hata {item.errorCount ?? 0}
+                                                </small>
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                         <div className="kart">
                             <div className="izin-kutu">

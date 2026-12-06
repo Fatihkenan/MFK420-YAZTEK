@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Header from './components/Header';
 import StudentNavigation from './components/StudentNavigation';
 import TaskPanel from './components/TaskPanel';
@@ -13,6 +13,7 @@ import {
     createReadingText,
     createStudent,
     deleteReadingText,
+    getReadingAnalyses,
     getReadingTexts,
     getStudents,
     loginMentor,
@@ -35,12 +36,38 @@ const readStored = (key, fallback) => {
     }
 };
 
+const matchesStudent = (analysis, studentId) => (
+    studentId != null && (
+        (analysis.studentId != null && String(analysis.studentId) === String(studentId))
+        || String(analysis.studentKey) === String(studentId)
+    )
+);
+
+const classifyReadingLevel = (accuracy) => {
+    if (accuracy >= 96) return { level: 'Bağımsız', levelClass: 'bagimsiz', accuracyColor: '#16A34A' };
+    if (accuracy >= 90) return { level: 'Öğretimsel', levelClass: 'ogretimsel', accuracyColor: '#D97706' };
+    return { level: 'Destek', levelClass: 'destek', accuracyColor: '#DC2626' };
+};
+
+const formatShortDate = (isoDate) => {
+    if (!isoDate) return 'az önce';
+    const date = new Date(isoDate);
+    if (Number.isNaN(date.getTime())) return 'az önce';
+    return date.toLocaleString('tr-TR', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+};
+
 export default function App() {
     const [role, setRole] = useState(() => readStored('yaztek-active-role', null));
     const [teacherScreen, setTeacherScreen] = useState('mentor');
     const [studentScreen, setStudentScreen] = useState('okuma');
     const [texts, setTexts] = useState(defaultReadingTexts);
     const [students, setStudents] = useState([]);
+    const [analyses, setAnalyses] = useState([]);
     const [studentProfile, setStudentProfile] = useState(() => readStored('yaztek-student-profile', null));
     const [mentorProfile, setMentorProfile] = useState(() => readStored('yaztek-mentor-profile', null));
     const [selectedTextId, setSelectedTextId] = useState(() => readStored('yaztek-selected-text', null));
@@ -50,15 +77,25 @@ export default function App() {
     const StudentPanel = studentPanels[studentScreen];
     const selectedText = texts.find((text) => String(text.id) === String(selectedTextId)) ?? texts[0] ?? defaultReadingTexts[0];
 
+    const refreshAnalyses = useCallback(async () => {
+        try {
+            const fresh = await getReadingAnalyses();
+            setAnalyses(fresh);
+        } catch {
+            // Mevcut veriyi koru
+        }
+    }, []);
+
     useEffect(() => {
         if (initialLoadRef.current) return;
         initialLoadRef.current = true;
 
         const loadInitialData = async () => {
             try {
-                const [loadedStudents, loadedTexts] = await Promise.all([
+                const [loadedStudents, loadedTexts, loadedAnalyses] = await Promise.all([
                     getStudents(),
                     getReadingTexts(),
+                    getReadingAnalyses().catch(() => []),
                 ]);
 
                 let activeTexts = loadedTexts;
@@ -72,6 +109,7 @@ export default function App() {
 
                 setStudents(loadedStudents);
                 setTexts(activeTexts);
+                setAnalyses(loadedAnalyses);
                 setSelectedTextId((current) => (
                     activeTexts.some((text) => String(text.id) === String(current))
                         ? current
@@ -95,6 +133,47 @@ export default function App() {
         loadInitialData();
     }, []);
 
+    const enrichedStudents = useMemo(() => students.map((student) => {
+        const studentAnalyses = analyses
+            .filter((item) => matchesStudent(item, student.id))
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+        if (studentAnalyses.length === 0) {
+            return { ...student, sessionCount: 0, analyses: [] };
+        }
+
+        const latest = studentAnalyses[0];
+        const accuracy = Math.round(latest.accuracyPercent ?? 0);
+        const speed = Math.round(latest.correctWordsPerMinute ?? 0);
+        const levelInfo = classifyReadingLevel(accuracy);
+
+        return {
+            ...student,
+            sessionCount: studentAnalyses.length,
+            last: formatShortDate(latest.createdAt),
+            accuracy,
+            speed,
+            ...levelInfo,
+            analyses: studentAnalyses,
+        };
+    }), [analyses, students]);
+
+    const activeStudent = useMemo(
+        () => enrichedStudents.find((s) => String(s.id) === String(studentProfile?.id)) ?? null,
+        [enrichedStudents, studentProfile?.id],
+    );
+
+    const activeStudentAnalyses = useMemo(() => {
+        if (activeStudent) return activeStudent.analyses;
+        return analyses
+            .filter((item) => matchesStudent(item, studentProfile?.id))
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    }, [activeStudent, analyses, studentProfile?.id]);
+
+    const studentMentorNote = activeStudent?.note && activeStudent.note !== 'Henüz değerlendirme yapılmadı.'
+        ? activeStudent.note
+        : null;
+
     useEffect(() => {
         if (selectedTextId != null) window.localStorage.setItem('yaztek-selected-text', JSON.stringify(selectedTextId));
     }, [selectedTextId]);
@@ -116,6 +195,7 @@ export default function App() {
 
     const navigateStudent = (screen) => {
         setStudentScreen(screen);
+        if (screen === 'karne') refreshAnalyses();
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -169,6 +249,7 @@ export default function App() {
                 setTeacherScreen('mentor');
             }
             setRole(nextRole);
+            refreshAnalyses();
         } catch (error) {
             setSyncError(`Giriş sırasında sunucu hatası: ${error.message}`);
         }
@@ -191,20 +272,23 @@ export default function App() {
             {!role && <PortalLogin onLogin={login} />}
             {role === 'ogrenci' && studentProfile && (
                 <section aria-label="Öğrenci paneli">
-                    <StudentNavigation activeScreen={studentScreen} onScreenChange={setStudentScreen} />
+                    <StudentNavigation activeScreen={studentScreen} onScreenChange={navigateStudent} />
                     <StudentPanel
                         onNavigate={navigateStudent}
                         texts={texts}
                         selectedText={selectedText}
                         onSelectText={setSelectedTextId}
                         studentProfile={studentProfile}
+                        studentMentorNote={studentMentorNote}
+                        analyses={activeStudentAnalyses}
+                        onAnalysisComplete={refreshAnalyses}
                     />
                 </section>
             )}
             {role === 'mentor' && mentorProfile && teacherScreen === 'mentor' && (
                 <MentorPanel
                     texts={texts}
-                    students={students}
+                    students={enrichedStudents}
                     onAddText={addText}
                     onDeleteText={deleteText}
                     onAddStudent={addStudent}
