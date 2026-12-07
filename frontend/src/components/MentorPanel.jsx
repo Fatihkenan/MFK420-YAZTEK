@@ -117,6 +117,7 @@ export default function MentorPanel({
     onDeleteText,
     onAddStudent,
     onDeleteStudent,
+    onResetStudentPin,
     onUpdateStudentNote,
     onUpdateAssignedTexts,
     onUpdatePracticeWords,
@@ -307,12 +308,25 @@ export default function MentorPanel({
         event.preventDefault();
         setBusy(true);
         try {
-            const id = await onAddStudent({ ...studentForm, age: Number(studentForm.age) });
-            setSelectedId(id);
+            const created = await onAddStudent({ ...studentForm, age: Number(studentForm.age) });
+            setSelectedId(created.id);
             setStudentForm(emptyStudent);
-            setNotice('Öğrenci veritabanına kaydedildi.');
+            setNotice(`“${created.name}” kaydedildi. Öğrencinin giriş kodu (PIN): ${created.loginPin}`);
         } catch (error) {
             setNotice(`Öğrenci eklenemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleResetPin = async () => {
+        if (!selected || !onResetStudentPin) return;
+        setBusy(true);
+        try {
+            const updated = await onResetStudentPin(selected.id);
+            setNotice(`${selected.name} için yeni giriş kodu (PIN): ${updated.loginPin}`);
+        } catch (error) {
+            setNotice(`Giriş kodu yenilenemedi: ${error.message}`);
         } finally {
             setBusy(false);
         }
@@ -728,10 +742,39 @@ export default function MentorPanel({
                                     </button>
                                 </div>
                             </div>
+
                             <p className="kart-alt">
                                 {selected.className} · {selected.age} yaş · {selected.sessionCount ?? 0} oturum ·{' '}
                                 {selected.assignedTextIds?.length ? `${selected.assignedTextIds.length} özel metin` : 'Tüm metinler açık'}
                             </p>
+
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '8px',
+                                    marginBottom: '12px',
+                                    padding: '7px 10px',
+                                    borderRadius: '10px',
+                                    background: 'var(--yuzey-2, #F4F7FC)',
+                                    fontSize: '0.84rem',
+                                }}
+                            >
+                                <span>
+                                    🔑 Öğrenci giriş kodu (PIN): <strong style={{ letterSpacing: '0.12em' }}>{selected.loginPin || '1234'}</strong>
+                                </span>
+                                <button
+                                    type="button"
+                                    className="buton ikincil"
+                                    disabled={busy}
+                                    style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                                    onClick={handleResetPin}
+                                >
+                                    Kodu yenile
+                                </button>
+                            </div>
 
                             <div className="izgara dort mini-aralik">
                                 <dl className="metrik"><dt>Doğruluk</dt><dd>{displayedAccuracy}<small>%</small></dd></dl>

@@ -235,11 +235,9 @@ function Ensure-Inference {
     Wait-ForCondition -Condition { Test-InferenceReady } -TimeoutSeconds 180 -Description 'Python AI servisi (8000)' -Process $process
     Write-Ok 'Python AI servisi http://127.0.0.1:8000 adresinde hazir.'
 }
-
 function Test-BackendReady {
-    return (Test-HttpOk 'http://127.0.0.1:5020/api/ReadingTexts' 3) -or (Test-HttpOk 'http://127.0.0.1:5020/api/Students' 3)
+    return (Test-HttpOk 'http://127.0.0.1:5020/api/health' 3)
 }
-
 function Ensure-Backend([string]$DotnetExe, [string]$BackendProject) {
     Write-Step 'ASP.NET Core backend kontrol ediliyor (port 5020)...'
     if (Test-BackendReady) {

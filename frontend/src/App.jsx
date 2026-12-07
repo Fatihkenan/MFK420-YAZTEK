@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Header from './components/Header';
 import StudentNavigation from './components/StudentNavigation';
 import TaskPanel from './components/TaskPanel';
@@ -10,14 +10,20 @@ import PortalLogin from './components/PortalLogin';
 import { defaultReadingTexts } from './data/prototypeData';
 import { getComprehensionAttempts } from './services/comprehensionApi';
 import {
+    clearAuthToken,
     createReadingText,
     createStudent,
     deleteReadingText,
     deleteStudent,
+    getAuthToken,
+    getCurrentStudent,
     getReadingAnalyses,
     getReadingTexts,
     getStudents,
     loginMentor,
+    loginStudent,
+    registerMentor,
+    resetStudentPin,
     updateStudentAssignedTexts,
     updateStudentMentorNote,
     updateStudentPracticeWords,
@@ -65,39 +71,26 @@ const formatShortDate = (isoDate) => {
 };
 
 export default function App() {
-    const [role, setRole] = useState(() => readStored('yaztek-active-role', null));
-    const [studentScreen, setStudentScreen] = useState('okuma');
+    const [role, setRole] = useState(() => (getAuthToken() ? readStored('yaztek-active-role', null) : null));
+    const [studentScreen, setStudentScreen] = useState('gorevler');
     const [texts, setTexts] = useState(defaultReadingTexts);
     const [students, setStudents] = useState([]);
     const [analyses, setAnalyses] = useState([]);
     const [comprehensionAttempts, setComprehensionAttempts] = useState([]);
-    const [studentProfile, setStudentProfile] = useState(() => readStored('yaztek-student-profile', null));
-    const [mentorProfile, setMentorProfile] = useState(() => readStored('yaztek-mentor-profile', null));
+    const [studentProfile, setStudentProfile] = useState(() => (getAuthToken() ? readStored('yaztek-student-profile', null) : null));
+    const [mentorProfile, setMentorProfile] = useState(() => (getAuthToken() ? readStored('yaztek-mentor-profile', null) : null));
     const [selectedTextId, setSelectedTextId] = useState(() => readStored('yaztek-selected-text', null));
     const [syncError, setSyncError] = useState('');
-    const initialLoadRef = useRef(false);
+    const [authError, setAuthError] = useState('');
+    const [authBusy, setAuthBusy] = useState(false);
 
     const StudentPanel = studentPanels[studentScreen];
 
-    const refreshHistory = useCallback(async () => {
+    const loadRoleData = useCallback(async (activeRole, activeStudentId = null) => {
+        if (!activeRole || !getAuthToken()) return;
+
         try {
-            const [freshAnalyses, freshComprehension] = await Promise.all([
-                getReadingAnalyses().catch(() => null),
-                getComprehensionAttempts().catch(() => null),
-            ]);
-            if (freshAnalyses) setAnalyses(freshAnalyses);
-            if (freshComprehension) setComprehensionAttempts(freshComprehension);
-        } catch {
-            // Mevcut veriyi koru
-        }
-    }, []);
-
-    useEffect(() => {
-        if (initialLoadRef.current) return;
-        initialLoadRef.current = true;
-
-        const loadInitialData = async () => {
-            try {
+            if (activeRole === 'mentor') {
                 const [loadedStudents, loadedTexts, loadedAnalyses, loadedComprehension] = await Promise.all([
                     getStudents(),
                     getReadingTexts(),
@@ -123,23 +116,73 @@ export default function App() {
                         ? current
                         : activeTexts[0]?.id ?? null
                 ));
+            } else if (activeRole === 'ogrenci') {
+                const me = await getCurrentStudent();
+                const studentId = activeStudentId ?? me.id;
+                const [loadedTexts, loadedAnalyses, loadedComprehension] = await Promise.all([
+                    getReadingTexts(),
+                    getReadingAnalyses(studentId).catch(() => []),
+                    getComprehensionAttempts(studentId).catch(() => []),
+                ]);
 
-                setStudentProfile((current) => {
-                    if (!current || Number.isInteger(current.id)) return current;
-                    const match = loadedStudents.find(
-                        (s) => s.name.toLocaleLowerCase('tr-TR') === current.name?.toLocaleLowerCase('tr-TR'),
-                    );
-                    return match ? { id: match.id, name: match.name } : current;
-                });
-
-                setSyncError('');
-            } catch (error) {
-                setSyncError(`Veritabanı bağlantısı kurulamadı: ${error.message}`);
+                const activeTexts = loadedTexts.length > 0 ? loadedTexts : defaultReadingTexts;
+                setStudents([me]);
+                setStudentProfile({ id: me.id, name: me.name });
+                setTexts(activeTexts);
+                setAnalyses(loadedAnalyses);
+                setComprehensionAttempts(loadedComprehension);
+                setSelectedTextId((current) => (
+                    activeTexts.some((text) => String(text.id) === String(current))
+                        ? current
+                        : activeTexts[0]?.id ?? null
+                ));
             }
+
+            setSyncError('');
+        } catch (error) {
+            setSyncError(`Veriler yüklenemedi: ${error.message}`);
+        }
+    }, []);
+
+    const refreshHistory = useCallback(async () => {
+        if (!getAuthToken()) return;
+        const studentKey = role === 'ogrenci' ? studentProfile?.id : null;
+        try {
+            const [freshAnalyses, freshComprehension] = await Promise.all([
+                getReadingAnalyses(studentKey).catch(() => null),
+                getComprehensionAttempts(studentKey).catch(() => null),
+            ]);
+            if (freshAnalyses) setAnalyses(freshAnalyses);
+            if (freshComprehension) setComprehensionAttempts(freshComprehension);
+        } catch {
+            // Mevcut veriyi koru
+        }
+    }, [role, studentProfile?.id]);
+
+    // Oturum süresi dolduğunda veya yetkisiz yanıt geldiğinde temiz çıkış
+    useEffect(() => {
+        const handleUnauthorized = () => {
+            clearAuthToken();
+            setRole(null);
+            setStudentProfile(null);
+            setMentorProfile(null);
+            setStudents([]);
+            setAnalyses([]);
+            setComprehensionAttempts([]);
+            setSyncError('');
+            setAuthError('Oturumun sona erdi veya yetkin yenilendi. Lütfen tekrar giriş yap.');
         };
 
-        loadInitialData();
+        window.addEventListener('yaztek-unauthorized', handleUnauthorized);
+        return () => window.removeEventListener('yaztek-unauthorized', handleUnauthorized);
     }, []);
+
+    // Sayfa yenilendiğinde mevcut token varsa verileri yükle
+    useEffect(() => {
+        if (role && getAuthToken()) {
+            loadRoleData(role, studentProfile?.id ?? null);
+        }
+    }, [role, loadRoleData]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const enrichedStudents = useMemo(() => students.map((student) => {
         const studentAnalyses = analyses
@@ -261,7 +304,7 @@ export default function App() {
     const addStudent = async (student) => {
         const created = await createStudent(student);
         setStudents((current) => [...current, created]);
-        return created.id;
+        return created;
     };
 
     const removeStudent = async (studentId) => {
@@ -271,6 +314,12 @@ export default function App() {
             setStudentProfile(null);
         }
         return true;
+    };
+
+    const regenerateStudentPin = async (studentId) => {
+        const updated = await resetStudentPin(studentId);
+        setStudents((current) => current.map((s) => (s.id === studentId ? { ...s, loginPin: updated.loginPin } : s)));
+        return updated;
     };
 
     const updateStudentNote = async (studentId, mentorNote) => {
@@ -295,35 +344,42 @@ export default function App() {
         return updated;
     };
 
-    const login = async (nextRole, name) => {
-        const trimmedName = name.trim();
-        if (!trimmedName) return;
-
+    const login = async ({ role: nextRole, mode, name, password, pin }) => {
+        setAuthBusy(true);
+        setAuthError('');
+        setSyncError('');
         try {
-            setSyncError('');
             if (nextRole === 'ogrenci') {
-                let knownStudent = students.find(
-                    (student) => student.name.toLocaleLowerCase('tr-TR') === trimmedName.toLocaleLowerCase('tr-TR'),
-                );
-                if (!knownStudent) {
-                    knownStudent = await createStudent({ name: trimmedName, className: '3-A', age: 9 });
-                    setStudents((current) => [...current, knownStudent]);
-                }
-                setStudentProfile({ id: knownStudent.id, name: knownStudent.name });
+                const student = await loginStudent(name, pin);
+                setStudentProfile({ id: student.id, name: student.name });
+                setMentorProfile(null);
                 setStudentScreen('gorevler');
+                setRole('ogrenci');
             } else {
-                const mentor = await loginMentor(trimmedName);
+                const mentor = mode === 'register'
+                    ? await registerMentor(name, password)
+                    : await loginMentor(name, password);
                 setMentorProfile(mentor);
+                setStudentProfile(null);
+                setRole('mentor');
             }
-            setRole(nextRole);
-            refreshHistory();
         } catch (error) {
-            setSyncError(`Giriş sırasında sunucu hatası: ${error.message}`);
+            setAuthError(error.message || 'Giriş yapılamadı.');
+        } finally {
+            setAuthBusy(false);
         }
     };
 
     const logout = () => {
+        clearAuthToken();
         setRole(null);
+        setStudentProfile(null);
+        setMentorProfile(null);
+        setStudents([]);
+        setAnalyses([]);
+        setComprehensionAttempts([]);
+        setSyncError('');
+        setAuthError('');
     };
 
     return (
@@ -334,7 +390,7 @@ export default function App() {
                 onLogout={logout}
             />
             {syncError && <p className="analiz-uyari" role="alert">{syncError}</p>}
-            {!role && <PortalLogin onLogin={login} />}
+            {!role && <PortalLogin onLogin={login} authError={authError} busy={authBusy} />}
             {role === 'ogrenci' && studentProfile && (
                 <section aria-label="Öğrenci paneli">
                     <StudentNavigation activeScreen={studentScreen} onScreenChange={navigateStudent} />
@@ -361,6 +417,7 @@ export default function App() {
                     onDeleteText={deleteText}
                     onAddStudent={addStudent}
                     onDeleteStudent={removeStudent}
+                    onResetStudentPin={regenerateStudentPin}
                     onUpdateStudentNote={updateStudentNote}
                     onUpdateAssignedTexts={updateAssignedTexts}
                     onUpdatePracticeWords={updatePracticeWords}

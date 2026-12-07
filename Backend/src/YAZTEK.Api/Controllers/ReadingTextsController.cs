@@ -1,10 +1,12 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using System.Net.Http.Headers;
+﻿using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using YAZTEK.API.DTOs;
 using YAZTEK.API.Services;
 
 namespace YAZTEK.API.Controllers
 {
+    [Authorize]
     [ApiController]
     [Route("api/[controller]")]
     public class ReadingTextsController : ControllerBase
@@ -38,6 +40,7 @@ namespace YAZTEK.API.Controllers
             return Ok(text);
         }
 
+        [Authorize(Roles = "Mentor")]
         [HttpPost]
         public async Task<ActionResult<ReadingTextDto>> Create([FromBody] CreateReadingTextDto dto)
         {
@@ -45,6 +48,7 @@ namespace YAZTEK.API.Controllers
             return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
         }
 
+        [Authorize(Roles = "Mentor")]
         [HttpPost("extract-from-image")]
         [RequestSizeLimit(15 * 1024 * 1024)]
         public async Task<IActionResult> ExtractFromImage(IFormFile? image, CancellationToken cancellationToken)
@@ -59,7 +63,9 @@ namespace YAZTEK.API.Controllers
                     new { message = "Yalnızca fotoğraf dosyaları (JPG, PNG, WebP) desteklenir." });
             }
 
-            var baseUrl = (_configuration["SpeechInference:BaseUrl"] ?? "http://127.0.0.1:8000").TrimEnd('/');
+            var baseUrl = (_configuration["InferenceService:BaseUrl"]
+                ?? _configuration["SpeechInference:BaseUrl"]
+                ?? "http://127.0.0.1:8000").TrimEnd('/');
             var ocrEndpoint = $"{baseUrl}/ocr";
 
             try
@@ -94,6 +100,7 @@ namespace YAZTEK.API.Controllers
             }
         }
 
+        [Authorize(Roles = "Mentor")]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> Update(int id, [FromBody] CreateReadingTextDto dto)
         {
@@ -102,6 +109,7 @@ namespace YAZTEK.API.Controllers
             return NoContent();
         }
 
+        [Authorize(Roles = "Mentor")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {

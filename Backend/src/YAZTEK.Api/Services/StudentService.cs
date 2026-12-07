@@ -44,6 +44,7 @@ public class StudentService : IStudentService
             ReportSharePermission = true,
             AssignedTextIds = string.Empty,
             PracticeWords = string.Empty,
+            LoginPin = GeneratePin(),
             CreatedAt = DateTime.UtcNow
         };
 
@@ -144,6 +145,25 @@ public class StudentService : IStudentService
         return MapToDto(student);
     }
 
+    public async Task<StudentDto?> RegeneratePinAsync(int id)
+    {
+        var student = await _repository.GetByIdAsync(id);
+        if (student is null) return null;
+
+        var previous = student.LoginPin;
+        var nextPin = GeneratePin();
+        if (nextPin == previous)
+            nextPin = GeneratePin();
+
+        student.LoginPin = nextPin;
+        _repository.Update(student);
+        await _repository.SaveChangesAsync();
+
+        return MapToDto(student);
+    }
+
+    private static string GeneratePin() => Random.Shared.Next(1000, 10000).ToString();
+
     private static int ExtractGradeLevel(string? className)
     {
         if (string.IsNullOrWhiteSpace(className)) return 3;
@@ -184,6 +204,7 @@ public class StudentService : IStudentService
         Age = s.Age,
         MentorNote = s.MentorNote ?? string.Empty,
         ReportSharePermission = s.ReportSharePermission,
+        LoginPin = string.IsNullOrWhiteSpace(s.LoginPin) ? "1234" : s.LoginPin,
         AssignedTextIds = ParseIntList(s.AssignedTextIds),
         PracticeWords = ParseStringList(s.PracticeWords),
         CreatedAt = s.CreatedAt

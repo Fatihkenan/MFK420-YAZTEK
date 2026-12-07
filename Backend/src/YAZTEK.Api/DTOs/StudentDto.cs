@@ -12,6 +12,7 @@ public class StudentDto
     public int Age { get; set; }
     public string MentorNote { get; set; } = string.Empty;
     public bool ReportSharePermission { get; set; }
+    public string LoginPin { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
     public List<int> AssignedTextIds { get; set; } = new();
     public List<string> PracticeWords { get; set; } = new();

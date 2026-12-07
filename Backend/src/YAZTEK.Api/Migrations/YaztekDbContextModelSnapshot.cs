@@ -106,6 +106,10 @@ namespace YAZTEK.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.HasKey("Id");
 
                     b.ToTable("Mentors");
@@ -263,6 +267,10 @@ namespace YAZTEK.API.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("LoginPin")
                         .IsRequired()
                         .HasColumnType("text");
 

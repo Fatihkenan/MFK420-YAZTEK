@@ -1,9 +1,11 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using YAZTEK.API.DTOs;
 using YAZTEK.API.Services;
 
 namespace YAZTEK.API.Controllers
 {
+    [Authorize(Roles = "Mentor")]
     [ApiController]
     [Route("api/[controller]")]
     public class MentorsController : ControllerBase
@@ -26,13 +28,6 @@ namespace YAZTEK.API.Controllers
         {
             var mentor = await _service.GetByIdAsync(id);
             if (mentor is null) return NotFound();
-            return Ok(mentor);
-        }
-
-        [HttpPost("login")]
-        public async Task<ActionResult<MentorDto>> Login([FromBody] MentorLoginDto dto)
-        {
-            var mentor = await _service.LoginOrCreateAsync(dto);
             return Ok(mentor);
         }
     }

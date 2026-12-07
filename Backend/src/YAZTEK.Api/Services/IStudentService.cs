@@ -13,4 +13,5 @@ public interface IStudentService
     Task<StudentDto?> UpdateReportSharePermissionAsync(int id, bool reportSharePermission);
     Task<StudentDto?> UpdateAssignedTextsAsync(int id, List<int> assignedTextIds);
     Task<StudentDto?> UpdatePracticeWordsAsync(int id, List<string> practiceWords);
+    Task<StudentDto?> RegeneratePinAsync(int id);
 }

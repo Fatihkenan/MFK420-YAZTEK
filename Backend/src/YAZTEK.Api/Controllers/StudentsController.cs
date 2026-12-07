@@ -1,9 +1,12 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using YAZTEK.API.DTOs;
 using YAZTEK.API.Services;
 
 namespace YAZTEK.API.Controllers;
 
+[Authorize]
 [Route("api/[controller]")]
 [ApiController]
 public class StudentsController : ControllerBase
@@ -15,6 +18,7 @@ public class StudentsController : ControllerBase
         _studentService = studentService;
     }
 
+    [Authorize(Roles = "Mentor")]
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -22,9 +26,31 @@ public class StudentsController : ControllerBase
         return Ok(students);
     }
 
-    [HttpGet("{id}")]
+    [Authorize(Roles = "Student")]
+    [HttpGet("me")]
+    public async Task<IActionResult> GetMe()
+    {
+        var idClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(idClaim, out var studentId))
+            return Unauthorized();
+
+        var student = await _studentService.GetStudentByIdAsync(studentId);
+        if (student == null)
+            return NotFound("Öğrenci bulunamadı.");
+
+        return Ok(student);
+    }
+
+    [HttpGet("{id:int}")]
     public async Task<IActionResult> GetById(int id)
     {
+        if (!User.IsInRole("Mentor"))
+        {
+            var idClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(idClaim, out var currentId) || currentId != id)
+                return Forbid();
+        }
+
         var student = await _studentService.GetStudentByIdAsync(id);
         if (student == null)
             return NotFound("Öğrenci bulunamadı.");
@@ -32,6 +58,7 @@ public class StudentsController : ControllerBase
         return Ok(student);
     }
 
+    [Authorize(Roles = "Mentor")]
     [HttpPost]
     public async Task<IActionResult> Create(CreateStudentDto createStudentDto)
     {
@@ -39,7 +66,8 @@ public class StudentsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = createdStudent.Id }, createdStudent);
     }
 
-    [HttpPut("{id}")]
+    [Authorize(Roles = "Mentor")]
+    [HttpPut("{id:int}")]
     public async Task<IActionResult> Update(int id, CreateStudentDto updateStudentDto)
     {
         try
@@ -53,7 +81,8 @@ public class StudentsController : ControllerBase
         }
     }
 
-    [HttpPut("{id}/mentor-note")]
+    [Authorize(Roles = "Mentor")]
+    [HttpPut("{id:int}/mentor-note")]
     public async Task<IActionResult> UpdateMentorNote(int id, [FromBody] UpdateStudentNoteDto dto)
     {
         var updated = await _studentService.UpdateMentorNoteAsync(id, dto.MentorNote);
@@ -63,7 +92,8 @@ public class StudentsController : ControllerBase
         return Ok(updated);
     }
 
-    [HttpPut("{id}/report-permission")]
+    [Authorize(Roles = "Mentor")]
+    [HttpPut("{id:int}/report-permission")]
     public async Task<IActionResult> UpdateReportPermission(int id, [FromBody] UpdateReportPermissionDto dto)
     {
         var updated = await _studentService.UpdateReportSharePermissionAsync(id, dto.ReportSharePermission);
@@ -73,7 +103,8 @@ public class StudentsController : ControllerBase
         return Ok(updated);
     }
 
-    [HttpPut("{id}/assigned-texts")]
+    [Authorize(Roles = "Mentor")]
+    [HttpPut("{id:int}/assigned-texts")]
     public async Task<IActionResult> UpdateAssignedTexts(int id, [FromBody] UpdateAssignedTextsDto dto)
     {
         var updated = await _studentService.UpdateAssignedTextsAsync(id, dto.AssignedTextIds);
@@ -83,7 +114,8 @@ public class StudentsController : ControllerBase
         return Ok(updated);
     }
 
-    [HttpPut("{id}/practice-words")]
+    [Authorize(Roles = "Mentor")]
+    [HttpPut("{id:int}/practice-words")]
     public async Task<IActionResult> UpdatePracticeWords(int id, [FromBody] UpdatePracticeWordsDto dto)
     {
         var updated = await _studentService.UpdatePracticeWordsAsync(id, dto.PracticeWords);
@@ -93,7 +125,19 @@ public class StudentsController : ControllerBase
         return Ok(updated);
     }
 
-    [HttpDelete("{id}")]
+    [Authorize(Roles = "Mentor")]
+    [HttpPost("{id:int}/reset-pin")]
+    public async Task<IActionResult> ResetPin(int id)
+    {
+        var updated = await _studentService.RegeneratePinAsync(id);
+        if (updated == null)
+            return NotFound("Öğrenci bulunamadı.");
+
+        return Ok(updated);
+    }
+
+    [Authorize(Roles = "Mentor")]
+    [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id)
     {
         try

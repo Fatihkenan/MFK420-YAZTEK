@@ -4,8 +4,10 @@ export const extractReadingTextFromImage = async (file) => {
     const formData = new FormData();
     formData.append('image', file);
 
+    const token = window.localStorage.getItem('yaztek-access-token');
     const response = await fetch(`${API_BASE_URL}/api/ReadingTexts/extract-from-image`, {
         method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         body: formData,
     });
 
