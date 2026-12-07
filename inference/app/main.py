@@ -12,11 +12,15 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
 from .config import Settings
 from .model import InvalidAudioError, ModelUnavailableError, SpeechEngine
+from .ocr import InvalidImageError, OcrEngine, OcrUnavailableError
 
 
 settings = Settings()
 engine = SpeechEngine(settings)
+ocr_engine = OcrEngine()
 inference_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yaztek-asr")
+ocr_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yaztek-ocr")
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
 @asynccontextmanager
@@ -30,9 +34,10 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         inference_executor.shutdown(wait=True, cancel_futures=True)
+        ocr_executor.shutdown(wait=True, cancel_futures=True)
 
 
-app = FastAPI(title="YAZTEK Turkish Speech Inference", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="YAZTEK Turkish Speech & OCR Inference", version="1.1.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -45,7 +50,31 @@ async def health() -> dict:
         "device": engine.device,
         "modelError": engine.load_error,
         "ffmpegReady": engine.ffmpeg_path is not None,
+        "ocrReady": ocr_engine.ready,
     }
+
+
+@app.post("/ocr")
+async def extract_text_from_image(image: UploadFile = File(...)) -> dict:
+    content_type = (image.content_type or "").split(";", 1)[0].strip().lower()
+    if content_type and not content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Yalnızca fotoğraf dosyaları (JPG, PNG, WebP) kabul edilir.")
+
+    try:
+        raw_bytes = await image.read(MAX_IMAGE_BYTES + 1)
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Gönderilen fotoğraf boş.")
+        if len(raw_bytes) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Fotoğraf boyutu 15 MB sınırını aşıyor.")
+
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(ocr_executor, ocr_engine.extract, raw_bytes)
+    except OcrUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except InvalidImageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await image.close()
 
 
 @app.post("/analyze")
@@ -122,4 +151,3 @@ async def analyze(
                     status_code=500,
                     detail="Geçici ses kaydı güvenli biçimde silinemedi; analiz sonucu yayımlanmadı.",
                 ) from cleanup_error
-

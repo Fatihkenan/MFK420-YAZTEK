@@ -40,10 +40,19 @@ button, textarea { font: inherit; }
   background: var(--yuzey); border: 1px solid var(--cizgi); border-radius: var(--r-l);
   min-height: 88px; padding: 14px 20px; box-shadow: var(--golge); margin-bottom: 18px;
 }
-.marka { font-family: 'Baloo 2', cursive; font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.1; position: relative; }
-.marka span { color: var(--indigo); }
-.marka::after { content: ''; position: absolute; left: 0; right: 0; bottom: 1px; height: 3px; background-image: radial-gradient(circle, var(--indigo) 1.4px, transparent 1.5px); background-size: 7px 3px; }
-.marka small { display: block; font-family: 'Figtree', sans-serif; font-size: 11px; font-weight: 600; color: var(--murekkep-2); letter-spacing: .14em; text-transform: uppercase; margin-top: 4px; }
+.marka {
+    font-family: 'Baloo 2', cursive;
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: -.03em;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    user-select: none;
+}
+.marka span {
+    color: var(--indigo);
+}
 .rol-secim { display: flex; gap: 6px; background: var(--kagit); padding: 5px; border-radius: 99px; margin-left: auto; flex-wrap: wrap; }
 .rol-btn { font-family: inherit; font-size: 14px; font-weight: 600; color: var(--murekkep-2); border: 0; background: transparent; padding: 9px 18px; border-radius: 99px; cursor: pointer; transition: .18s; }
 .rol-btn:hover { color: var(--murekkep); }

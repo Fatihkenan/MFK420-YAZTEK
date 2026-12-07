@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { extractReadingTextFromImage } from '../services/ocrApi';
 
 const emptyStudent = { name: '', className: '3-B', age: '9' };
 const emptyText = { title: '', level: 'Orta', grade: '3. sınıf', content: '', focusWords: '', mentorNote: '' };
@@ -129,6 +130,13 @@ export default function MentorPanel({
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
 
+    // OCR durumları
+    const [ocrLoading, setOcrLoading] = useState(false);
+    const [ocrResult, setOcrResult] = useState(null);
+    const [ocrError, setOcrError] = useState('');
+    const [ocrPreviewUrl, setOcrPreviewUrl] = useState('');
+    const ocrInputRef = useRef(null);
+
     const selected = students.find((student) => student.id === selectedId);
     const studentAnalyses = selected?.analyses ?? emptyList;
     const studentTests = selected?.comprehensionAttempts ?? emptyList;
@@ -150,6 +158,10 @@ export default function MentorPanel({
             setSelectedAnalysisId(studentAnalyses[0]?.id ?? null);
         }
     }, [selected?.id, studentAnalyses, selectedAnalysisId]);
+
+    useEffect(() => () => {
+        if (ocrPreviewUrl) URL.revokeObjectURL(ocrPreviewUrl);
+    }, [ocrPreviewUrl]);
 
     const activeAnalysisIndex = useMemo(() => {
         const idx = studentAnalyses.findIndex((item) => item.id === selectedAnalysisId);
@@ -180,6 +192,45 @@ export default function MentorPanel({
     const goNewerAnalysis = () => {
         if (activeAnalysisIndex > 0) {
             setSelectedAnalysisId(studentAnalyses[activeAnalysisIndex - 1].id);
+        }
+    };
+
+    const clearOcrPreview = () => {
+        if (ocrPreviewUrl) URL.revokeObjectURL(ocrPreviewUrl);
+        setOcrPreviewUrl('');
+        setOcrResult(null);
+        setOcrError('');
+        if (ocrInputRef.current) ocrInputRef.current.value = '';
+    };
+
+    const handleOcrFileChange = async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        if (ocrPreviewUrl) URL.revokeObjectURL(ocrPreviewUrl);
+        setOcrPreviewUrl(URL.createObjectURL(file));
+        setOcrLoading(true);
+        setOcrError('');
+        setOcrResult(null);
+
+        try {
+            const extracted = await extractReadingTextFromImage(file);
+            setOcrResult(extracted);
+            setTextForm((current) => ({
+                ...current,
+                title: extracted.title || current.title,
+                level: extracted.level || current.level,
+                grade: extracted.grade || current.grade,
+                content: extracted.content || current.content,
+                focusWords: Array.isArray(extracted.focusWords)
+                    ? extracted.focusWords.join(', ')
+                    : current.focusWords,
+            }));
+            setNotice('Fotoğraftaki metin okundu ve forma aktarıldı. Kontrol edip "Metni kaydet" butonuna basabilirsin.');
+        } catch (error) {
+            setOcrError(error.message || 'Fotoğraftan metin çıkarılamadı.');
+        } finally {
+            setOcrLoading(false);
         }
     };
 
@@ -295,6 +346,7 @@ export default function MentorPanel({
                 mentorNote: textForm.mentorNote || 'Acele etme, nokta gördüğünde bir nefes al.',
             });
             setTextForm(emptyText);
+            clearOcrPreview();
             setNotice('Metin veritabanına kaydedildi ve öğrencinin Görevlerim ekranına eklendi.');
         } catch (error) {
             setNotice(`Metin kaydedilemedi: ${error.message}`);
@@ -321,7 +373,7 @@ export default function MentorPanel({
 
     return (
         <section className="izgara iki" aria-label="Mentör paneli">
-            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Yönetimi */}
+            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Yönetimi (OCR Destekli) */}
             <div className="izgara yan-kolon">
                 <div className="kart">
                     <h3 className="kart-baslik">Öğrenciler · {students.length} kayıt</h3>
@@ -389,7 +441,87 @@ export default function MentorPanel({
 
                 <form className="kart yonetim-formu" onSubmit={addText}>
                     <h3 className="kart-baslik">Okuma metni oluştur</h3>
-                    <p className="kart-alt">Kaydedilen metin, Görevlerim ekranından seçilip Okuma ekranında açılır. Toplam {texts.length} metin var.</p>
+                    <p className="kart-alt">
+                        Metni elle yazabilir veya kitap/sayfa fotoğrafı yükleyerek yapay zekâ ile otomatik aktarabilirsin. Toplam {texts.length} metin var.
+                    </p>
+
+                    {/* OCR Fotoğraf Yükleme Alanı */}
+                    <div
+                        style={{
+                            padding: '12px',
+                            borderRadius: '12px',
+                            border: '1.5px dashed var(--cizgi, #C8D6EE)',
+                            background: 'var(--yuzey-2, #F6F8FD)',
+                            display: 'grid',
+                            gap: '8px',
+                        }}
+                    >
+                        <input
+                            ref={ocrInputRef}
+                            type="file"
+                            accept="image/*"
+                            style={{ display: 'none' }}
+                            onChange={handleOcrFileChange}
+                        />
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                            <button
+                                className="buton ikincil"
+                                type="button"
+                                disabled={ocrLoading || busy}
+                                onClick={() => ocrInputRef.current?.click()}
+                            >
+                                {ocrLoading ? 'Fotoğraf okunuyor…' : '📷 Fotoğraftan Metin Aktar'}
+                            </button>
+                            {ocrPreviewUrl && !ocrLoading && (
+                                <button className="metin-sil" type="button" onClick={clearOcrPreview}>
+                                    Görseli temizle
+                                </button>
+                            )}
+                        </div>
+
+                        {ocrLoading && (
+                            <p className="kart-alt" style={{ margin: 0 }} role="status">
+                                EasyOCR metni çıkarıyor… İlk kullanımda Türkçe model indirileceğinden 15–30 saniye sürebilir.
+                            </p>
+                        )}
+
+                        {ocrError && (
+                            <p className="anlama-hata" style={{ margin: 0 }} role="alert">{ocrError}</p>
+                        )}
+
+                        {ocrPreviewUrl && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                <img
+                                    src={ocrPreviewUrl}
+                                    alt="Yüklenen metin fotoğrafı önizlemesi"
+                                    style={{
+                                        width: '72px',
+                                        height: '72px',
+                                        objectFit: 'cover',
+                                        borderRadius: '8px',
+                                        border: '1px solid var(--cizgi, #D7E0F0)',
+                                    }}
+                                />
+                                {ocrResult && (
+                                    <div style={{ fontSize: '0.84rem', display: 'grid', gap: '4px' }}>
+                                        <span className="analiz-durum okundu">
+                                            ✓ {ocrResult.wordCount} kelime okundu · Güven %{Math.round((ocrResult.confidence ?? 0) * 100)}
+                                        </span>
+                                        <small style={{ color: 'var(--soluk)' }}>
+                                            Form alanları dolduruldu; aşağıdan kontrol edip kaydedebilirsin.
+                                        </small>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {ocrResult?.warnings?.length > 0 && (
+                            <p className="analiz-uyari" style={{ margin: 0 }}>
+                                {ocrResult.warnings.join(' ')}
+                            </p>
+                        )}
+                    </div>
+
                     <label>
                         Başlık
                         <input required value={textForm.title} onChange={(event) => setTextForm({ ...textForm, title: event.target.value })} />
@@ -415,7 +547,7 @@ export default function MentorPanel({
                             className="not-alani"
                             value={textForm.content}
                             onChange={(event) => setTextForm({ ...textForm, content: event.target.value })}
-                            placeholder="Cümleleri nokta ile ayırarak yaz…"
+                            placeholder="Cümleleri nokta ile ayırarak yaz veya yukarıdan fotoğraf yükle…"
                         />
                     </label>
                     <label>
@@ -434,7 +566,7 @@ export default function MentorPanel({
                             onChange={(event) => setTextForm({ ...textForm, mentorNote: event.target.value })}
                         />
                     </label>
-                    <button className="buton birincil" type="submit" disabled={busy}>Metni kaydet</button>
+                    <button className="buton birincil" type="submit" disabled={busy || ocrLoading}>Metni kaydet</button>
 
                     <div className="metin-yonetim-listesi" aria-label="Kayıtlı okuma metinleri">
                         <h4>Kayıtlı metinler ({texts.length})</h4>

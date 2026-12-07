@@ -6,7 +6,6 @@ import ReadingPanel from './components/ReadingPanel';
 import ComprehensionPanel from './components/ComprehensionPanel';
 import ReportPanel from './components/ReportPanel';
 import MentorPanel from './components/MentorPanel';
-import TechnicalPanel from './components/TechnicalPanel';
 import PortalLogin from './components/PortalLogin';
 import { defaultReadingTexts } from './data/prototypeData';
 import { getComprehensionAttempts } from './services/comprehensionApi';
@@ -67,7 +66,6 @@ const formatShortDate = (isoDate) => {
 
 export default function App() {
     const [role, setRole] = useState(() => readStored('yaztek-active-role', null));
-    const [teacherScreen, setTeacherScreen] = useState('mentor');
     const [studentScreen, setStudentScreen] = useState('okuma');
     const [texts, setTexts] = useState(defaultReadingTexts);
     const [students, setStudents] = useState([]);
@@ -316,7 +314,6 @@ export default function App() {
             } else {
                 const mentor = await loginMentor(trimmedName);
                 setMentorProfile(mentor);
-                setTeacherScreen('mentor');
             }
             setRole(nextRole);
             refreshHistory();
@@ -334,8 +331,6 @@ export default function App() {
             <Header
                 role={role}
                 profile={role === 'mentor' ? mentorProfile : studentProfile}
-                teacherScreen={teacherScreen}
-                onTeacherScreenChange={setTeacherScreen}
                 onLogout={logout}
             />
             {syncError && <p className="analiz-uyari" role="alert">{syncError}</p>}
@@ -358,7 +353,7 @@ export default function App() {
                     />
                 </section>
             )}
-            {role === 'mentor' && mentorProfile && teacherScreen === 'mentor' && (
+            {role === 'mentor' && mentorProfile && (
                 <MentorPanel
                     texts={texts}
                     students={enrichedStudents}
@@ -371,7 +366,6 @@ export default function App() {
                     onUpdatePracticeWords={updatePracticeWords}
                 />
             )}
-            {role === 'mentor' && mentorProfile && teacherScreen === 'teknik' && <TechnicalPanel />}
         </div>
     );
 }
