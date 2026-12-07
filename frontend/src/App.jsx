@@ -22,7 +22,6 @@ import {
     updateStudentAssignedTexts,
     updateStudentMentorNote,
     updateStudentPracticeWords,
-    updateStudentReportPermission,
 } from './services/yaztekApi';
 
 const studentPanels = {
@@ -241,7 +240,7 @@ export default function App() {
 
     const navigateStudent = (screen) => {
         setStudentScreen(screen);
-        if (screen === 'karne') refreshHistory();
+        if (screen === 'karne' || screen === 'gorevler') refreshHistory();
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -279,14 +278,6 @@ export default function App() {
     const updateStudentNote = async (studentId, mentorNote) => {
         const updated = await updateStudentMentorNote(studentId, mentorNote);
         setStudents((current) => current.map((s) => (s.id === studentId ? { ...s, note: updated.note } : s)));
-        return updated;
-    };
-
-    const updateReportPermission = async (studentId, allowed) => {
-        const updated = await updateStudentReportPermission(studentId, allowed);
-        setStudents((current) => current.map((s) => (
-            s.id === studentId ? { ...s, reportSharePermission: updated.reportSharePermission } : s
-        )));
         return updated;
     };
 
@@ -376,7 +367,6 @@ export default function App() {
                     onAddStudent={addStudent}
                     onDeleteStudent={removeStudent}
                     onUpdateStudentNote={updateStudentNote}
-                    onUpdateReportPermission={updateReportPermission}
                     onUpdateAssignedTexts={updateAssignedTexts}
                     onUpdatePracticeWords={updatePracticeWords}
                 />
