@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { extractReadingTextFromImage } from '../services/ocrApi';
+import { printStudentReport } from '../utils/printReport';
+import { pickNextTemplate, textTemplateLibrary } from '../data/textTemplates';
 
 const emptyStudent = { name: '', className: '3-B', age: '9' };
 const emptyText = { title: '', level: 'Orta', grade: '3. sınıf', content: '', focusWords: '', mentorNote: '' };
 const emptyList = [];
+const templateLevels = ['Kolay', 'Orta', 'Zor'];
 
 const skillLabels = {
     main_idea: 'Ana fikir',
@@ -123,6 +126,7 @@ export default function MentorPanel({
     const [detailTab, setDetailTab] = useState('okuma');
     const [studentForm, setStudentForm] = useState(emptyStudent);
     const [textForm, setTextForm] = useState(emptyText);
+    const [templateCursors, setTemplateCursors] = useState({ Kolay: 0, Orta: 0, Zor: 0 });
     const [noteDraft, setNoteDraft] = useState('');
     const [activeTool, setActiveTool] = useState(null);
     const [assignedDraft, setAssignedDraft] = useState([]);
@@ -174,6 +178,55 @@ export default function MentorPanel({
         () => extractErrorItems(parseRawAnalysis(activeAnalysis?.rawResultJson)),
         [activeAnalysis?.rawResultJson],
     );
+
+    const progressStats = useMemo(() => {
+        const recent = [...studentAnalyses].slice(0, 8).reverse();
+        const speeds = recent.map((item) => Math.round(item.correctWordsPerMinute ?? 0));
+        const accuracies = recent.map((item) => Math.round(item.accuracyPercent ?? 0));
+        const maxSpeed = Math.max(100, ...speeds);
+        const toY = (val) => Math.round(138 - ((val / maxSpeed) * 110));
+        const points = speeds.map((speed, index) => {
+            const x = speeds.length === 1 ? 150 : Math.round(18 + (index * (264 / (speeds.length - 1))));
+            return { x, y: toY(speed), speed, accuracy: accuracies[index] };
+        });
+
+        const avgAccuracy = studentAnalyses.length
+            ? Math.round(studentAnalyses.reduce((s, a) => s + (a.accuracyPercent ?? 0), 0) / studentAnalyses.length)
+            : 0;
+        const avgSpeed = studentAnalyses.length
+            ? Math.round(studentAnalyses.reduce((s, a) => s + (a.correctWordsPerMinute ?? 0), 0) / studentAnalyses.length)
+            : 0;
+        const bestSpeed = speeds.length ? Math.max(...speeds) : 0;
+
+        const skillTotals = new Map();
+        for (const attempt of studentTests) {
+            for (const skill of attempt.skills ?? []) {
+                const entry = skillTotals.get(skill.skill) ?? { score: 0, max: 0 };
+                entry.score += Number(skill.score ?? 0);
+                entry.max += Number(skill.maximum ?? 1);
+                skillTotals.set(skill.skill, entry);
+            }
+        }
+        const skillMastery = Array.from(skillTotals.entries()).map(([skill, data]) => ({
+            skill,
+            label: skillLabels[skill] ?? skill,
+            score: data.score,
+            max: data.max,
+            percent: data.max > 0 ? Math.round((data.score / data.max) * 100) : 0,
+        }));
+
+        return {
+            points,
+            polyline: points.map((p) => `${p.x},${p.y}`).join(' '),
+            targetY: toY(95),
+            firstSpeed: speeds[0] ?? 0,
+            lastSpeed: speeds[speeds.length - 1] ?? 0,
+            avgAccuracy,
+            avgSpeed,
+            bestSpeed,
+            skillMastery,
+        };
+    }, [studentAnalyses, studentTests]);
 
     const displayedAccuracy = activeAnalysis
         ? Math.round(activeAnalysis.accuracyPercent ?? 0)
@@ -232,6 +285,22 @@ export default function MentorPanel({
         } finally {
             setOcrLoading(false);
         }
+    };
+
+    const generateTemplateForLevel = (level) => {
+        clearOcrPreview();
+        const cursor = templateCursors[level] ?? 0;
+        const chosen = pickNextTemplate(level, textForm.title, texts, cursor);
+        setTemplateCursors((prev) => ({ ...prev, [level]: cursor + 1 }));
+        setTextForm({
+            title: chosen.title,
+            level: chosen.level,
+            grade: chosen.grade,
+            content: chosen.content,
+            focusWords: chosen.focusWords,
+            mentorNote: chosen.mentorNote,
+        });
+        setNotice(`“${chosen.title}” (${chosen.level}) metni önerildi. Farklı bir metin için tekrar tıklayabilir veya düzenleyip kaydedebilirsin.`);
     };
 
     const addStudent = async (event) => {
@@ -373,7 +442,7 @@ export default function MentorPanel({
 
     return (
         <section className="izgara iki" aria-label="Mentör paneli">
-            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Yönetimi (OCR Destekli) */}
+            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Yönetimi (OCR + Metin Önerici) */}
             <div className="izgara yan-kolon">
                 <div className="kart">
                     <h3 className="kart-baslik">Öğrenciler · {students.length} kayıt</h3>
@@ -442,7 +511,7 @@ export default function MentorPanel({
                 <form className="kart yonetim-formu" onSubmit={addText}>
                     <h3 className="kart-baslik">Okuma metni oluştur</h3>
                     <p className="kart-alt">
-                        Metni elle yazabilir veya kitap/sayfa fotoğrafı yükleyerek yapay zekâ ile otomatik aktarabilirsin. Toplam {texts.length} metin var.
+                        Metni elle yazabilir, aşağıdan seviyeye göre farklı metin önerebilir veya fotoğraf yükleyebilirsin. Toplam {texts.length} metin var.
                     </p>
 
                     {/* OCR Fotoğraf Yükleme Alanı */}
@@ -481,7 +550,7 @@ export default function MentorPanel({
 
                         {ocrLoading && (
                             <p className="kart-alt" style={{ margin: 0 }} role="status">
-                                EasyOCR metni çıkarıyor… İlk kullanımda Türkçe model indirileceğinden 15–30 saniye sürebilir.
+                                EasyOCR metni çıkarıyor… İlk kullanımda model yüklendiği için 15–30 saniye sürebilir.
                             </p>
                         )}
 
@@ -522,6 +591,24 @@ export default function MentorPanel({
                         )}
                     </div>
 
+                    {/* Her Tıklamada Yeni Metin Öneren Seviye Butonları */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+                        <small style={{ color: 'var(--murekkep-2)', fontWeight: 700 }}>Hazır metin öner:</small>
+                        {templateLevels.map((level) => (
+                            <button
+                                key={level}
+                                type="button"
+                                className="buton ikincil"
+                                disabled={busy || ocrLoading}
+                                style={{ padding: '5px 12px', fontSize: '0.8rem' }}
+                                title={`${level} düzeyde yeni bir metin getir (${textTemplateLibrary[level].length} metin havuzu)`}
+                                onClick={() => generateTemplateForLevel(level)}
+                            >
+                                🎲 {level}
+                            </button>
+                        ))}
+                    </div>
+
                     <label>
                         Başlık
                         <input required value={textForm.title} onChange={(event) => setTextForm({ ...textForm, title: event.target.value })} />
@@ -547,7 +634,7 @@ export default function MentorPanel({
                             className="not-alani"
                             value={textForm.content}
                             onChange={(event) => setTextForm({ ...textForm, content: event.target.value })}
-                            placeholder="Cümleleri nokta ile ayırarak yaz veya yukarıdan fotoğraf yükle…"
+                            placeholder="Cümleleri nokta ile ayırarak yaz, şablon öner veya fotoğraf yükle…"
                         />
                     </label>
                     <label>
@@ -594,7 +681,7 @@ export default function MentorPanel({
                 </form>
             </div>
 
-            {/* SAĞ SÜTUN: Seçili Öğrenci Performansı (Sekmeli) + Geri Bildirim */}
+            {/* SAĞ SÜTUN: Seçili Öğrenci Performansı (3 Sekmeli) + PDF Karne + Geri Bildirim */}
             <div className="izgara yan-kolon">
                 {notice && (
                     <div className="kart" style={{ padding: '12px 16px' }} role="status">
@@ -615,16 +702,31 @@ export default function MentorPanel({
                 {selected ? (
                     <>
                         <div className="kart">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                                 <h3 className="kart-baslik" style={{ margin: 0 }}>{selected.name}</h3>
-                                <button
-                                    className="metin-sil"
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => removeStudent(selected)}
-                                >
-                                    Öğrenciyi sil
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <button
+                                        className="buton ikincil"
+                                        type="button"
+                                        style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                                        onClick={() => printStudentReport({
+                                            student: selected,
+                                            analyses: studentAnalyses,
+                                            comprehensionAttempts: studentTests,
+                                            texts,
+                                        })}
+                                    >
+                                        🖨️ PDF / Yazdır
+                                    </button>
+                                    <button
+                                        className="metin-sil"
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => removeStudent(selected)}
+                                    >
+                                        Öğrenciyi sil
+                                    </button>
+                                </div>
                             </div>
                             <p className="kart-alt">
                                 {selected.className} · {selected.age} yaş · {selected.sessionCount ?? 0} oturum ·{' '}
@@ -640,13 +742,13 @@ export default function MentorPanel({
 
                             <p className="ogrenci-notu">{selected.note}</p>
 
-                            {/* Sekme Geçiş Çubuğu */}
+                            {/* 3 Sekmeli Geçiş Çubuğu */}
                             <div
                                 role="tablist"
                                 aria-label="Öğrenci performans sekmeleri"
                                 style={{
                                     display: 'flex',
-                                    gap: '8px',
+                                    gap: '6px',
                                     marginTop: '14px',
                                     paddingTop: '12px',
                                     borderTop: '1px solid var(--cizgi, #E3EAF6)',
@@ -657,20 +759,30 @@ export default function MentorPanel({
                                     role="tab"
                                     aria-selected={detailTab === 'okuma'}
                                     className={detailTab === 'okuma' ? 'buton birincil' : 'buton ikincil'}
-                                    style={{ flex: 1, padding: '8px 12px', fontSize: '0.86rem' }}
+                                    style={{ flex: 1, padding: '8px 10px', fontSize: '0.84rem' }}
                                     onClick={() => setDetailTab('okuma')}
                                 >
-                                    Okuma geçmişi ({studentAnalyses.length})
+                                    Okuma ({studentAnalyses.length})
                                 </button>
                                 <button
                                     type="button"
                                     role="tab"
                                     aria-selected={detailTab === 'anlama'}
                                     className={detailTab === 'anlama' ? 'buton birincil' : 'buton ikincil'}
-                                    style={{ flex: 1, padding: '8px 12px', fontSize: '0.86rem' }}
+                                    style={{ flex: 1, padding: '8px 10px', fontSize: '0.84rem' }}
                                     onClick={() => setDetailTab('anlama')}
                                 >
-                                    Anlama testleri ({studentTests.length})
+                                    Testler ({studentTests.length})
+                                </button>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={detailTab === 'gelisim'}
+                                    className={detailTab === 'gelisim' ? 'buton birincil' : 'buton ikincil'}
+                                    style={{ flex: 1, padding: '8px 10px', fontSize: '0.84rem' }}
+                                    onClick={() => setDetailTab('gelisim')}
+                                >
+                                    Gelişim
                                 </button>
                             </div>
 
@@ -786,7 +898,7 @@ export default function MentorPanel({
                                 </div>
                             )}
 
-                            {/* SEKME 2: Anlama Testleri (Kaydırılabilir Özet Liste) */}
+                            {/* SEKME 2: Anlama Testleri */}
                             {detailTab === 'anlama' && (
                                 <div style={{ marginTop: '12px' }}>
                                     {studentTests.length === 0 ? (
@@ -825,6 +937,88 @@ export default function MentorPanel({
                                                     )}
                                                 </div>
                                             ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* SEKME 3: Gelişim Grafiği ve Beceri Başarısı */}
+                            {detailTab === 'gelisim' && (
+                                <div style={{ marginTop: '12px', display: 'grid', gap: '12px' }}>
+                                    {studentAnalyses.length === 0 ? (
+                                        <p className="bos-durum">Gelişim grafiği için en az bir okuma kaydı gereklidir.</p>
+                                    ) : (
+                                        <>
+                                            <p className="kart-alt" style={{ margin: 0 }}>
+                                                Ort. doğruluk: <b>%{progressStats.avgAccuracy}</b> · Ort. hız: <b>{progressStats.avgSpeed} kel/dk</b> · En yüksek hız: <b>{progressStats.bestSpeed} kel/dk</b>
+                                            </p>
+                                            <svg
+                                                className="grafik"
+                                                viewBox="0 0 300 160"
+                                                role="img"
+                                                aria-label={`${selected.name} son ${progressStats.points.length} okuma hız gelişimi`}
+                                            >
+                                                <line x1="0" y1={progressStats.targetY} x2="300" y2={progressStats.targetY} stroke="#D7E0F0" strokeDasharray="4 4" />
+                                                <text x="4" y={Math.max(12, progressStats.targetY - 5)} fontSize="9" fill="#5A6788" fontFamily="Figtree">hedef 95</text>
+                                                {progressStats.points.length > 1 && (
+                                                    <polyline
+                                                        points={progressStats.polyline}
+                                                        fill="none"
+                                                        stroke="#3B36D9"
+                                                        strokeWidth="3"
+                                                        strokeLinecap="round"
+                                                        strokeLinejoin="round"
+                                                    />
+                                                )}
+                                                {progressStats.points.map((point, index) => (
+                                                    <g key={index}>
+                                                        <circle
+                                                            cx={point.x}
+                                                            cy={point.y}
+                                                            r={index === progressStats.points.length - 1 ? 5 : 3.5}
+                                                            fill="#3B36D9"
+                                                        />
+                                                        <text
+                                                            x={point.x}
+                                                            y={Math.max(12, point.y - 8)}
+                                                            textAnchor="middle"
+                                                            fontSize="9.5"
+                                                            fill="#131F45"
+                                                            fontFamily="JetBrains Mono"
+                                                            fontWeight="600"
+                                                        >
+                                                            {point.speed}
+                                                        </text>
+                                                    </g>
+                                                ))}
+                                                <text x="4" y="154" fontSize="9" fill="#5A6788" fontFamily="Figtree">
+                                                    İlk: {progressStats.firstSpeed} kel/dk · Son: {progressStats.lastSpeed} kel/dk
+                                                </text>
+                                            </svg>
+                                        </>
+                                    )}
+
+                                    {progressStats.skillMastery.length > 0 && (
+                                        <div className="beceri-ozeti" style={{ marginTop: 0 }}>
+                                            <h4 className="mini-baslik">Anlama becerileri genel başarısı</h4>
+                                            <div style={{ display: 'grid', gap: '8px' }}>
+                                                {progressStats.skillMastery.map((item) => (
+                                                    <div key={item.skill}>
+                                                        <div className="beceri-satir" style={{ padding: '2px 0' }}>
+                                                            <span>{item.label}</span>
+                                                            <b>%{item.percent} ({Number(item.score).toLocaleString('tr-TR')}/{item.max})</b>
+                                                        </div>
+                                                        <div className="olcek" style={{ height: '6px', marginTop: '3px' }}>
+                                                            <i
+                                                                style={{
+                                                                    width: `${item.percent}%`,
+                                                                    background: item.percent >= 75 ? '#16A34A' : item.percent >= 50 ? '#D97706' : '#DC2626',
+                                                                }}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
                                         </div>
                                     )}
                                 </div>

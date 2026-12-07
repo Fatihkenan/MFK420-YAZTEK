@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { printStudentReport } from '../utils/printReport';
 
 const skillLabels = {
     main_idea: 'Ana fikir',
@@ -122,6 +123,7 @@ function ComprehensionHistoryCard({ attempts }) {
 
 export default function ReportPanel({
     studentProfile,
+    studentMentorNote,
     analyses = [],
     comprehensionAttempts = [],
     texts = [],
@@ -307,7 +309,22 @@ export default function ReportPanel({
         <div className="izgara iki">
             <div className="izgara yan-kolon">
                 <div className="kart">
-                    <h3 className="kart-baslik">Okuma raporun</h3>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <h3 className="kart-baslik" style={{ margin: 0 }}>Okuma raporun</h3>
+                        <button
+                            className="buton ikincil"
+                            type="button"
+                            style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                            onClick={() => printStudentReport({
+                                student: { ...studentProfile, note: studentMentorNote },
+                                analyses,
+                                comprehensionAttempts,
+                                texts,
+                            })}
+                        >
+                            🖨️ PDF / Yazdır
+                        </button>
+                    </div>
                     <p className="kart-alt">
                         {resolveTextTitle(activeAnalysis, texts)} · {formatDate(activeAnalysis.createdAt)} · {formatDuration(activeAnalysis.durationSeconds)}
                     </p>
