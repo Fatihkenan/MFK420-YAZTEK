@@ -348,3 +348,135 @@ td code { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+/* Çocuk Dostu Başarı Kutlama Animasyonu */
+.kutlama-kaplama {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(19, 31, 69, 0.28);
+    backdrop-filter: blur(3px);
+    animation: kutlamaFadeIn 0.28s ease-out;
+}
+
+.kutlama-tuval {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.kutlama-karti {
+    position: relative;
+    z-index: 2;
+    width: min(100%, 380px);
+    background: #fff;
+    border-radius: 24px;
+    padding: 28px 24px 22px;
+    text-align: center;
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    border: 2px solid #E2E8F0;
+    box-shadow: 0 24px 60px rgba(19, 31, 69, 0.24);
+    animation: kutlamaPop 0.45s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+
+    .kutlama-karti.altin {
+        border-color: #F59E0B;
+        background: linear-gradient(180deg, #FFFBEB 0%, #FFFFFF 48%);
+    }
+
+    .kutlama-karti.yildiz {
+        border-color: #3B36D9;
+        background: linear-gradient(180deg, #EEF2FF 0%, #FFFFFF 48%);
+    }
+
+.kutlama-ikon {
+    font-size: 62px;
+    line-height: 1;
+    animation: kutlamaBounce 0.9s ease-in-out infinite;
+}
+
+.kutlama-yildizlar {
+    display: flex;
+    gap: 10px;
+    font-size: 20px;
+    margin-top: -4px;
+}
+
+    .kutlama-yildizlar span:nth-child(2) {
+        animation: kutlamaTwinkle 1.1s ease-in-out infinite;
+    }
+
+.kutlama-karti h3 {
+    font-family: 'Baloo 2', cursive;
+    font-size: 26px;
+    line-height: 1.15;
+    margin: 0;
+    color: #131F45;
+}
+
+.kutlama-karti p {
+    margin: 0;
+    font-size: 14px;
+    color: #475569;
+}
+
+.kutlama-rozet {
+    display: inline-block;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #DCFCE7;
+    color: #15803D;
+    font-weight: 800;
+    font-size: 13px;
+    margin: 4px 0;
+}
+
+@keyframes kutlamaFadeIn {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes kutlamaPop {
+    0% {
+        opacity: 0;
+        transform: scale(0.72) translateY(20px);
+    }
+
+    100% {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+
+@keyframes kutlamaBounce {
+    0%, 100% {
+        transform: translateY(0) scale(1);
+    }
+
+    50% {
+        transform: translateY(-9px) scale(1.06);
+    }
+}
+
+@keyframes kutlamaTwinkle {
+    0%, 100% {
+        transform: scale(1);
+        opacity: 1;
+    }
+
+    50% {
+        transform: scale(1.3);
+        opacity: 0.7;
+    }
+}

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import useAudioRecorder from '../hooks/useAudioRecorder';
 import { analyzeReading } from '../services/readingAnalysisApi';
 import ReadingMetrics from './ReadingMetrics';
+import CelebrationOverlay from './CelebrationOverlay';
 
 const emptyStats = (mentorNote) => ({
     hasAnalysis: false,
@@ -65,6 +66,7 @@ export default function ReadingPanel({
     onNavigate,
 }) {
     const activeMentorNote = studentMentorNote || selectedText.mentorNote;
+    const firstName = studentProfile?.name?.trim().split(/\s+/)[0] || '';
     const sentences = useMemo(() => splitText(selectedText.content), [selectedText]);
     const flatWords = useMemo(() => sentences.flat(), [sentences]);
     const offsets = useMemo(
@@ -92,7 +94,10 @@ export default function ReadingPanel({
     const [stats, setStats] = useState(() => emptyStats(activeMentorNote));
     const [analysisWarnings, setAnalysisWarnings] = useState([]);
     const [analysisDetails, setAnalysisDetails] = useState(null);
+    const [celebration, setCelebration] = useState(null);
     const requestControllerRef = useRef(null);
+
+    const closeCelebration = useCallback(() => setCelebration(null), []);
 
     const submitRecording = useCallback(async (blob) => {
         if (!blob.size) {
@@ -138,6 +143,32 @@ export default function ReadingPanel({
                 words: analysis.words,
             });
             setPhase('done');
+
+            if (typeof analysis.accuracyPercent === 'number') {
+                const roundedAcc = Math.round(analysis.accuracyPercent);
+                const speedText = analysis.correctWordsPerMinute != null
+                    ? ` · ${Math.round(analysis.correctWordsPerMinute)} kel/dk`
+                    : '';
+
+                if (analysis.accuracyPercent >= 96) {
+                    setCelebration({
+                        tier: 'gold',
+                        emoji: '🏆',
+                        title: firstName ? `Süpersin ${firstName}!` : 'Süper Okuyucu!',
+                        subtitle: 'Metni bağımsız düzeyde, neredeyse hiç hata yapmadan okudun!',
+                        badge: `Doğruluk %${roundedAcc}${speedText}`,
+                    });
+                } else if (analysis.accuracyPercent >= 90) {
+                    setCelebration({
+                        tier: 'silver',
+                        emoji: '🌟',
+                        title: firstName ? `Harika Gidiyorsun ${firstName}!` : 'Harika Okuma!',
+                        subtitle: 'Okuma akıcılığın çok iyi, böyle devam et!',
+                        badge: `Doğruluk %${roundedAcc}${speedText}`,
+                    });
+                }
+            }
+
             onAnalysisComplete?.();
         } catch (error) {
             if (error.name === 'AbortError') return;
@@ -149,7 +180,7 @@ export default function ReadingPanel({
         } finally {
             requestControllerRef.current = null;
         }
-    }, [activeMentorNote, consent, flatWords.length, onAnalysisComplete, selectedText, studentProfile?.id]);
+    }, [activeMentorNote, consent, firstName, flatWords.length, onAnalysisComplete, selectedText, studentProfile?.id]);
 
     const {
         isRecording,
@@ -167,6 +198,7 @@ export default function ReadingPanel({
         setStats(emptyStats(activeMentorNote));
         setAnalysisWarnings([]);
         setAnalysisDetails(null);
+        setCelebration(null);
     }, [activeMentorNote, flatWords.length, selectedText.id]);
 
     useEffect(() => {
@@ -184,6 +216,7 @@ export default function ReadingPanel({
             setMessage('Kayda başlamadan önce ses işleme iznini onayla.');
             return;
         }
+        setCelebration(null);
         setWordResults(Array(flatWords.length).fill(null));
         setStats(emptyStats(activeMentorNote));
         setAnalysisWarnings([]);
@@ -213,156 +246,159 @@ export default function ReadingPanel({
                     : ['Hazır olduğunda başla', 'İzni onayla, mikrofona dokun ve metni yüksek sesle oku. Analiz kayıt bitince yapılır.'];
 
     return (
-        <div className="izgara iki okuma-izgara">
-            <div>
-                <div className="okuma-sahne">
-                    <div className="metin-ust">
-                        <h2>{selectedText.title}</h2>
-                        <span className={`etiket ${selectedText.level.toLocaleLowerCase('tr-TR')}`}>{selectedText.level} · {selectedText.grade}</span>
-                        <span className="cumle-sayac"><b>{sentences.length}</b> cümle</span>
-                    </div>
-                    <div className="serit" id="serit" aria-live="polite">
-                        {sentences.map((sentence, sentenceIndex) => (
-                            <div className="cumle" key={`${selectedText.id}-${sentenceIndex}`}>
-                                {sentence.map((word, wordIndex) => {
-                                    const globalIndex = offsets[sentenceIndex] + wordIndex;
-                                    const result = wordResults[globalIndex];
-                                    const confidence = result?.confidence == null ? '' : ` Güven: %${Math.round(result.confidence * 100)}.`;
-                                    const comparison = result
-                                        ? `Beklenen: ${result.reference}. Algılanan: ${result.recognized ?? 'kanıt yok'}.`
-                                        : '';
-                                    return (
-                                        <Fragment key={`${word}-${wordIndex}`}>
-                                            <span
-                                                className={`kelime ${result ? statusClass[result.status] ?? 'belirsiz' : ''}`}
-                                                data-c={sentenceIndex}
-                                                data-k={wordIndex}
-                                                data-status={result?.status ?? 'pending'}
-                                                title={result ? `${comparison} ${result.evidence}${confidence}` : undefined}
-                                            >
-                                                {word}
-                                            </span>{' '}
-                                        </Fragment>
-                                    );
-                                })}
-                            </div>
-                        ))}
-                    </div>
-                    <div>
-                        <div className="sure-serit" id="sureSerit" aria-label="Kelime okuma süreleri">
-                            {flatWords.map((word, index) => {
-                                const result = wordResults[index];
-                                const barClass = result?.status === 'error' || result?.status === 'missing'
-                                    ? 'kotu'
-                                    : result?.status === 'repeat'
-                                        ? 'tekrar'
-                                        : result?.status === 'pause'
-                                            ? 'uzun'
-                                            : result?.status === 'correct'
-                                                ? 'ok'
-                                                : '';
-                                const duration = result?.effectiveDurationSeconds ?? result?.durationSeconds;
-                                return <div className={`sure-cubuk ${barClass}`} style={{ height: duration == null ? '6px' : `${Math.min(42, Math.max(7, Math.round(duration * 15)))}px` }} title={result?.evidence ?? word} key={`${word}-${index}`} />;
-                            })}
+        <>
+            <CelebrationOverlay celebration={celebration} onClose={closeCelebration} />
+            <div className="izgara iki okuma-izgara">
+                <div>
+                    <div className="okuma-sahne">
+                        <div className="metin-ust">
+                            <h2>{selectedText.title}</h2>
+                            <span className={`etiket ${selectedText.level.toLocaleLowerCase('tr-TR')}`}>{selectedText.level} · {selectedText.grade}</span>
+                            <span className="cumle-sayac"><b>{sentences.length}</b> cümle</span>
                         </div>
-                        <div className="sure-aciklama">
-                            <span>Her çubuk gerçek kelime/sessizlik süresidir</span>
-                            <span><b className="renk-dogru">■</b> doğrulandı</span>
-                            <span><b className="renk-duraksama">■</b> uzun duraksama</span>
-                            <span><b className="renk-tekrar">■</b> tekrar</span>
-                            <span><b className="renk-hata">■</b> hata/eksik</span>
-                        </div>
-                    </div>
-                    <div className="kayit-alani">
-                        <button
-                            className={`mikrofon ${isRecording ? 'kayitta' : ''}`}
-                            id="mikBtn"
-                            type="button"
-                            disabled={phase === 'analyzing'}
-                            aria-label={isRecording ? 'Okumayı bitir ve analiz et' : 'Okumayı kaydet'}
-                            onClick={isRecording ? stop : start}
-                        >
-                            <MicrophoneIcon />
-                        </button>
-                        <div className="dalga" id="dalga" aria-hidden="true">
-                            {waveHeights.map((height, index) => <i style={{ height: `${height}px`, background: isRecording ? 'var(--indigo)' : 'var(--cizgi)' }} key={index} />)}
-                        </div>
-                        <div className="kayit-bilgi" id="kayitBilgi" aria-live="polite"><strong>{info[0]}</strong>{info[1]}</div>
-                    </div>
-                    {phase === 'done' && (
-                        <div className="buton-sira" style={{ marginTop: '12px' }}>
-                            <button className="buton birincil" type="button" onClick={() => onNavigate?.('anlama')}>
-                                Bu metnin anlama testini çöz
-                            </button>
-                            <button className="buton ikincil" type="button" onClick={() => onNavigate?.('karne')}>
-                                Karnemi gör
-                            </button>
-                        </div>
-                    )}
-                    <label className="kayit-izin">
-                        <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-                        <span>Sesimin yalnızca bu okuma analizi için işlenmesine izin veriyorum. Ham kayıt analizden sonra silinir.</span>
-                    </label>
-                    {analysisWarnings.length > 0 && <p className="analiz-uyari">{analysisWarnings.join(' ')}</p>}
-                    {analysisDetails && (
-                        <details className="analiz-ayrinti">
-                            <summary>Beklenen ve algılanan kelimeleri incele</summary>
-                            <p><strong>Model transkripti:</strong> {analysisDetails.transcript || 'Kelime algılanmadı'}</p>
-                            <p>
-                                <strong>Kayıt sınırları:</strong>{' '}
-                                başlangıç sessizliği {analysisDetails.recordingBoundary?.leadingSilenceSeconds ?? '—'} sn ·
-                                {' '}bitiş sessizliği {analysisDetails.recordingBoundary?.trailingSilenceSeconds ?? '—'} sn
-                            </p>
-                            <div className="analiz-tablo-kabuk">
-                                <table className="analiz-tablo">
-                                    <thead><tr><th>Beklenen</th><th>Modelin algıladığı</th><th>Durum</th><th>Güven / zaman</th></tr></thead>
-                                    <tbody>
-                                        {analysisDetails.words.map((word) => (
-                                            <tr key={word.index}>
-                                                <td>{word.reference}</td>
-                                                <td>{word.recognized ?? '—'}</td>
-                                                <td><span className={`analiz-durum ${statusClass[word.status] ?? 'belirsiz'}`}>{statusLabel[word.status] ?? word.status}</span></td>
-                                                <td>{word.confidence == null ? '—' : `%${Math.round(word.confidence * 100)} · ${word.startSeconds}–${word.endSeconds} sn`}</td>
-                                            </tr>
-                                        ))}
-                                        {analysisDetails.extraWords.map((word, index) => (
-                                            <tr key={`extra-${index}`}>
-                                                <td>—</td>
-                                                <td>{word.recognized}</td>
-                                                <td><span className="analiz-durum hata">{word.status === 'uncertain' ? 'Emin değil' : 'Fazladan'}</span></td>
-                                                <td>%{Math.round(word.confidence * 100)} · {word.startSeconds}–{word.endSeconds} sn</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </details>
-                    )}
-                </div>
-                <div className="blok-ara" />
-                <div className="kart">
-                    <h3 className="kart-baslik">Bu metinde dikkat edeceğin kelimeler</h3>
-                    <p className="kart-alt">Öğretmenin ekledi · Doğru okunuşunu dinlemek için ▶ butonuna dokun</p>
-                    {combinedFocusWords.length === 0 ? (
-                        <p className="bos-durum">Bu metin için henüz özel dikkat kelimesi eklenmedi.</p>
-                    ) : (
-                        <div className="cip-sira">
-                            {combinedFocusWords.map((word, index) => (
-                                <span className={`cip ${index < 2 ? 'duraksama' : ''}`} key={word}>
-                                    <span className="cip-metin">{word}</span>{' '}
-                                    <button
-                                        type="button"
-                                        title="Doğru okunuşunu dinle"
-                                        aria-label={`${word} kelimesinin doğru okunuşunu dinle`}
-                                        onClick={() => speakWord(word)}
-                                    >▶</button>
-                                </span>
+                        <div className="serit" id="serit" aria-live="polite">
+                            {sentences.map((sentence, sentenceIndex) => (
+                                <div className="cumle" key={`${selectedText.id}-${sentenceIndex}`}>
+                                    {sentence.map((word, wordIndex) => {
+                                        const globalIndex = offsets[sentenceIndex] + wordIndex;
+                                        const result = wordResults[globalIndex];
+                                        const confidence = result?.confidence == null ? '' : ` Güven: %${Math.round(result.confidence * 100)}.`;
+                                        const comparison = result
+                                            ? `Beklenen: ${result.reference}. Algılanan: ${result.recognized ?? 'kanıt yok'}.`
+                                            : '';
+                                        return (
+                                            <Fragment key={`${word}-${wordIndex}`}>
+                                                <span
+                                                    className={`kelime ${result ? statusClass[result.status] ?? 'belirsiz' : ''}`}
+                                                    data-c={sentenceIndex}
+                                                    data-k={wordIndex}
+                                                    data-status={result?.status ?? 'pending'}
+                                                    title={result ? `${comparison} ${result.evidence}${confidence}` : undefined}
+                                                >
+                                                    {word}
+                                                </span>{' '}
+                                            </Fragment>
+                                        );
+                                    })}
+                                </div>
                             ))}
                         </div>
-                    )}
+                        <div>
+                            <div className="sure-serit" id="sureSerit" aria-label="Kelime okuma süreleri">
+                                {flatWords.map((word, index) => {
+                                    const result = wordResults[index];
+                                    const barClass = result?.status === 'error' || result?.status === 'missing'
+                                        ? 'kotu'
+                                        : result?.status === 'repeat'
+                                            ? 'tekrar'
+                                            : result?.status === 'pause'
+                                                ? 'uzun'
+                                                : result?.status === 'correct'
+                                                    ? 'ok'
+                                                    : '';
+                                    const duration = result?.effectiveDurationSeconds ?? result?.durationSeconds;
+                                    return <div className={`sure-cubuk ${barClass}`} style={{ height: duration == null ? '6px' : `${Math.min(42, Math.max(7, Math.round(duration * 15)))}px` }} title={result?.evidence ?? word} key={`${word}-${index}`} />;
+                                })}
+                            </div>
+                            <div className="sure-aciklama">
+                                <span>Her çubuk gerçek kelime/sessizlik süresidir</span>
+                                <span><b className="renk-dogru">■</b> doğrulandı</span>
+                                <span><b className="renk-duraksama">■</b> uzun duraksama</span>
+                                <span><b className="renk-tekrar">■</b> tekrar</span>
+                                <span><b className="renk-hata">■</b> hata/eksik</span>
+                            </div>
+                        </div>
+                        <div className="kayit-alani">
+                            <button
+                                className={`mikrofon ${isRecording ? 'kayitta' : ''}`}
+                                id="mikBtn"
+                                type="button"
+                                disabled={phase === 'analyzing'}
+                                aria-label={isRecording ? 'Okumayı bitir ve analiz et' : 'Okumayı kaydet'}
+                                onClick={isRecording ? stop : start}
+                            >
+                                <MicrophoneIcon />
+                            </button>
+                            <div className="dalga" id="dalga" aria-hidden="true">
+                                {waveHeights.map((height, index) => <i style={{ height: `${height}px`, background: isRecording ? 'var(--indigo)' : 'var(--cizgi)' }} key={index} />)}
+                            </div>
+                            <div className="kayit-bilgi" id="kayitBilgi" aria-live="polite"><strong>{info[0]}</strong>{info[1]}</div>
+                        </div>
+                        {phase === 'done' && (
+                            <div className="buton-sira" style={{ marginTop: '12px' }}>
+                                <button className="buton birincil" type="button" onClick={() => onNavigate?.('anlama')}>
+                                    Bu metnin anlama testini çöz
+                                </button>
+                                <button className="buton ikincil" type="button" onClick={() => onNavigate?.('karne')}>
+                                    Karnemi gör
+                                </button>
+                            </div>
+                        )}
+                        <label className="kayit-izin">
+                            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                            <span>Sesimin yalnızca bu okuma analizi için işlenmesine izin veriyorum. Ham kayıt analizden sonra silinir.</span>
+                        </label>
+                        {analysisWarnings.length > 0 && <p className="analiz-uyari">{analysisWarnings.join(' ')}</p>}
+                        {analysisDetails && (
+                            <details className="analiz-ayrinti">
+                                <summary>Beklenen ve algılanan kelimeleri incele</summary>
+                                <p><strong>Model transkripti:</strong> {analysisDetails.transcript || 'Kelime algılanmadı'}</p>
+                                <p>
+                                    <strong>Kayıt sınırları:</strong>{' '}
+                                    başlangıç sessizliği {analysisDetails.recordingBoundary?.leadingSilenceSeconds ?? '—'} sn ·
+                                    {' '}bitiş sessizliği {analysisDetails.recordingBoundary?.trailingSilenceSeconds ?? '—'} sn
+                                </p>
+                                <div className="analiz-tablo-kabuk">
+                                    <table className="analiz-tablo">
+                                        <thead><tr><th>Beklenen</th><th>Modelin algıladığı</th><th>Durum</th><th>Güven / zaman</th></tr></thead>
+                                        <tbody>
+                                            {analysisDetails.words.map((word) => (
+                                                <tr key={word.index}>
+                                                    <td>{word.reference}</td>
+                                                    <td>{word.recognized ?? '—'}</td>
+                                                    <td><span className={`analiz-durum ${statusClass[word.status] ?? 'belirsiz'}`}>{statusLabel[word.status] ?? word.status}</span></td>
+                                                    <td>{word.confidence == null ? '—' : `%${Math.round(word.confidence * 100)} · ${word.startSeconds}–${word.endSeconds} sn`}</td>
+                                                </tr>
+                                            ))}
+                                            {analysisDetails.extraWords.map((word, index) => (
+                                                <tr key={`extra-${index}`}>
+                                                    <td>—</td>
+                                                    <td>{word.recognized}</td>
+                                                    <td><span className="analiz-durum hata">{word.status === 'uncertain' ? 'Emin değil' : 'Fazladan'}</span></td>
+                                                    <td>%{Math.round(word.confidence * 100)} · {word.startSeconds}–{word.endSeconds} sn</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </details>
+                        )}
+                    </div>
+                    <div className="blok-ara" />
+                    <div className="kart">
+                        <h3 className="kart-baslik">Bu metinde dikkat edeceğin kelimeler</h3>
+                        <p className="kart-alt">Öğretmenin ekledi · Doğru okunuşunu dinlemek için ▶ butonuna dokun</p>
+                        {combinedFocusWords.length === 0 ? (
+                            <p className="bos-durum">Bu metin için henüz özel dikkat kelimesi eklenmedi.</p>
+                        ) : (
+                            <div className="cip-sira">
+                                {combinedFocusWords.map((word, index) => (
+                                    <span className={`cip ${index < 2 ? 'duraksama' : ''}`} key={word}>
+                                        <span className="cip-metin">{word}</span>{' '}
+                                        <button
+                                            type="button"
+                                            title="Doğru okunuşunu dinle"
+                                            aria-label={`${word} kelimesinin doğru okunuşunu dinle`}
+                                            onClick={() => speakWord(word)}
+                                        >▶</button>
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 </div>
+                <ReadingMetrics stats={stats} />
             </div>
-            <ReadingMetrics stats={stats} />
-        </div>
+        </>
     );
 }
