@@ -53,11 +53,11 @@ Platform; dış bulut servislerine veya ücretli API anahtarlarına bağımlı o
                                                                 │
                                        ┌────────────────────────┴────────────────────────┐
                                        ▼                                                 ▼
-                         ┌───────────────────────────┐                     ┌──────────────────────────┐
-                         │  Python FastAPI (8000)    │                     │    PostgreSQL (5432)     │
-                         │  • Faster-Whisper (/analyze)                    │  • Students & Mentors    │
-                         │  • EasyOCR (/ocr)         │                     │  • ReadingTexts          │
-                         └───────────────────────────┘                     │  • Analyses & Attempts   │
+                         ┌──────────────────────────────┐                  ┌──────────────────────────┐
+                         │   Python FastAPI (8000)      │                  │    PostgreSQL (5432)     │
+                         │  • Wav2Vec2 ASR (/analyze)   │                  │  • Students & Mentors    │
+                         │  • EasyOCR (/ocr)            │                  │  • ReadingTexts          │
+                         └──────────────────────────────┘                  │  • Analyses & Attempts   │
                                                                            └──────────────────────────┘
 ```
 
@@ -65,7 +65,7 @@ Platform; dış bulut servislerine veya ücretli API anahtarlarına bağımlı o
 | --- | --- | --- | --- |
 | **Frontend** | React + Vite | `http://localhost:5173` | Öğrenci ve mentör ekranları, ses kaydı, PDF karne |
 | **Backend API** | ASP.NET Core 10 + EF Core | `http://localhost:5020` | REST API, JWT yetkilendirme, anlama motoru, veritabanı |
-| **AI Servisi** | Python FastAPI + PyTorch | `[http://127.0.0.1:8000](http://127.0.0.1:8000)` | Yerel ses çözümleme (`Faster-Whisper`) ve OCR (`EasyOCR`) |
+| **AI Servisi** | Python FastAPI + PyTorch | `http://127.0.0.1:8000` | Yerel ses çözümleme (`Wav2Vec2 / Transformers`) ve OCR (`EasyOCR`) |
 | **Veritabanı** | PostgreSQL | `localhost:5432` | Kalıcı ilişkisel veri depolama |
 
 ---
@@ -74,7 +74,7 @@ Platform; dış bulut servislerine veya ücretli API anahtarlarına bağımlı o
 
 - **Ön Yüz:** React, Vite, Web Audio API, MediaRecorder API, Web Speech API (`tr-TR`), SVG grafikler, A4 Print/PDF motoru.
 - **Arka Yüz:** ASP.NET Core 10 Web API, Entity Framework Core 10, Npgsql, FluentValidation, ASP.NET Core Identity `PasswordHasher`, JWT Bearer Authentication, Swagger/OpenAPI.
-- **Yapay Zekâ Servisi:** Python 3.11+, FastAPI, Uvicorn, PyTorch, `faster-whisper`, `easyocr`, `Pillow`, `imageio-ffmpeg`.
+- **Yapay Zekâ Servisi:** Python 3.11+, FastAPI, Uvicorn, PyTorch, Hugging Face `transformers` (`tgrhn/wav2vec2-turkish-300m-8`), `easyocr`, `Pillow`, `imageio-ffmpeg`.
 - **Veritabanı & Otomasyon:** PostgreSQL, PowerShell / Batch tek tıkla başlatma ve durdurma betikleri.
 
 ---
@@ -93,7 +93,7 @@ MFK420-YAZTEK/
 ├── inference/
 │   ├── app/
 │   │   ├── main.py         # FastAPI uçları (/health, /analyze, /ocr)
-│   │   ├── model.py        # Faster-Whisper ses çözümleme ve hizalama motoru
+│   │   ├── model.py        # Wav2Vec2 Türkçe ses çözümleme ve hizalama motoru
 │   │   ├── ocr.py          # EasyOCR ön işleme, satır birleştirme ve Türkçe temizlik
 │   │   └── config.py       # Ortam değişkenleri ve model ayarları
 │   └── requirements.txt    # Python bağımlılıkları
@@ -115,7 +115,7 @@ MFK420-YAZTEK/
 
 ### 1. Depoyu Klonlama
 ```powershell
-git clone https://github.com/Fatihkenan/MFK420-YAZTEK.git
+git clone [https://github.com/Fatihkenan/MFK420-YAZTEK.git](https://github.com/Fatihkenan/MFK420-YAZTEK.git)
 cd MFK420-YAZTEK
 ```
 
@@ -126,7 +126,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 cd ..
 ```
-> **Not:** İlk çalıştırmada Faster-Whisper modeli, ilk fotoğraf aktarımında ise EasyOCR Türkçe modeli yerel önbelleğe bir kez indirilir. Sonraki çalıştırmalar tamamen çevrimdışı yapılabilir.
+> **Not:** İlk çalıştırmada Türkçe Wav2Vec2 modeli, ilk fotoğraf aktarımında ise EasyOCR Türkçe modeli yerel önbelleğe bir kez indirilir. Sonraki çalıştırmalar çevrimdışı yapılabilir.
 
 ### 3. Veritabanı ve .NET Backend
 `appsettings.json` (veya `appsettings.Development.json`) dosyasındaki `ConnectionStrings:DefaultConnection` alanını kendi PostgreSQL bilgilerinize göre düzenleyin, ardından migration'ları uygulayın:
@@ -176,7 +176,7 @@ npm run dev
 - **Uygulama Arayüzü:** `http://localhost:5173`
 - **Backend Sağlık Kontrolü:** `http://localhost:5020/api/health`
 - **Backend Swagger Dokümantasyonu:** `http://localhost:5020/swagger`
-- **Python AI Sağlık Kontrolü:** `[http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)`
+- **Python AI Sağlık Kontrolü:** `http://127.0.0.1:8000/health`
 
 ---
 
@@ -229,4 +229,4 @@ YAZTEK, ilkokul sınıf kullanımına uygun **rol tabanlı JWT kimlik doğrulama
 ### Veri Gizliliği
 - **Açık Kayıt Onayı:** Öğrenci mikrofon kaydını başlatmadan önce ses işleme onay kutusunu işaretlemek zorundadır.
 - **Ham Ses Saklanmaz:** Yüklenen ses kaydı yalnızca analiz süresince geçici dosya olarak tutulur ve işlem tamamlandığında diskten silinir; veritabanında yalnızca analiz metrikleri ve metin çıktısı saklanır.
-- **Tamamen Yerel İşleme:** Hem ses çözümleme (`Faster-Whisper`) hem görsel okuma (`EasyOCR`) yerel makinede çalışır; üçüncü taraf bulut servislerine öğrenci verisi gönderilmez.
+- **Tamamen Yerel İşleme:** Hem ses çözümleme (`Wav2Vec2 / PyTorch`) hem görsel okuma (`EasyOCR`) yerel makinede çalışır; üçüncü taraf bulut servislerine öğrenci verisi gönderilmez.
