@@ -24,7 +24,7 @@ namespace YAZTEK.API.Validators
                 .MaximumLength(30).WithMessage("Sınıf bilgisi en fazla 30 karakter olabilir.");
 
             RuleFor(x => x.GradeLevel)
-                .InclusiveBetween(0, 3).WithMessage("Sınıf seviyesi 1, 2 veya 3 olmalıdır.");
+                .InclusiveBetween(0, 4).WithMessage("Sınıf seviyesi 1, 2, 3 veya 4 olmalıdır.");
 
             RuleFor(x => x.MentorNote)
                 .MaximumLength(500).WithMessage("Mentör notu en fazla 500 karakter olabilir.");
