@@ -221,6 +221,9 @@ namespace YAZTEK.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("MentorId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("MentorNote")
                         .IsRequired()
                         .HasColumnType("text");
@@ -233,6 +236,8 @@ namespace YAZTEK.API.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MentorId");
 
                     b.ToTable("ReadingTexts");
                 });
@@ -300,6 +305,14 @@ namespace YAZTEK.API.Migrations
                     b.HasIndex("MentorId");
 
                     b.ToTable("Students");
+                });
+
+            modelBuilder.Entity("YAZTEK.API.Entities.ReadingText", b =>
+                {
+                    b.HasOne("YAZTEK.API.Entities.Mentor", null)
+                        .WithMany()
+                        .HasForeignKey("MentorId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("YAZTEK.API.Entities.Student", b =>

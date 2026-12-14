@@ -268,7 +268,7 @@ def test_collapsed_repeated_phrase_boundary_is_correct():
     assert result["counts"]["missing"] == 0
 
 
-def test_unanchored_confident_phrase_difference_is_uncertain_not_false_error():
+def test_consecutive_high_confidence_wrong_words_are_marked_as_errors():
     result = analyze("Kuşlar bugün bahçede neşeyle ötüyordu.", [
         word("kuşlar", 0.1, 0.5),
         word("yarın", 0.6, 0.9),
@@ -276,9 +276,9 @@ def test_unanchored_confident_phrase_difference_is_uncertain_not_false_error():
         word("neşeyle", 1.4, 1.9),
         word("ötüyordu", 2.0, 2.5),
     ])
-    assert result["words"][1]["status"] == "uncertain"
-    assert result["words"][2]["status"] == "uncertain"
-    assert result["counts"]["errors"] == 0
+    assert result["words"][1]["status"] == "error"
+    assert result["words"][2]["status"] == "error"
+    assert result["counts"]["errors"] == 2
 
 
 def test_isolated_wrong_word_still_requires_and_uses_two_anchors():
@@ -291,4 +291,3 @@ def test_isolated_wrong_word_still_requires_and_uses_two_anchors():
     ])
     assert result["words"][2]["status"] == "error"
     assert result["counts"]["errors"] == 1
-

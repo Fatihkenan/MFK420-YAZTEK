@@ -13,9 +13,14 @@ namespace YAZTEK.API.Repositories
             _context = context;
         }
 
-        public async Task<List<ReadingText>> GetAllAsync(int? gradeLevel = null)
+        public async Task<List<ReadingText>> GetAllAsync(int? gradeLevel = null, int? mentorId = null)
         {
             var query = _context.ReadingTexts.AsNoTracking().AsQueryable();
+
+            if (mentorId.HasValue)
+            {
+                query = query.Where(x => x.MentorId == mentorId.Value);
+            }
 
             if (gradeLevel.HasValue)
             {
@@ -25,8 +30,31 @@ namespace YAZTEK.API.Repositories
             return await query.OrderByDescending(x => x.CreatedAt).ToListAsync();
         }
 
-        public async Task<ReadingText?> GetByIdAsync(int id)
+        public async Task<List<ReadingText>> GetByIdsAsync(IEnumerable<int> ids, int? gradeLevel = null)
         {
+            var idList = ids.Where(id => id > 0).Distinct().ToList();
+            if (idList.Count == 0) return new List<ReadingText>();
+
+            var query = _context.ReadingTexts
+                .AsNoTracking()
+                .Where(x => idList.Contains(x.Id));
+
+            if (gradeLevel.HasValue)
+            {
+                query = query.Where(x => x.GradeLevel == gradeLevel.Value);
+            }
+
+            return await query.OrderByDescending(x => x.CreatedAt).ToListAsync();
+        }
+
+        public async Task<ReadingText?> GetByIdAsync(int id, int? mentorId = null)
+        {
+            if (mentorId.HasValue)
+            {
+                return await _context.ReadingTexts
+                    .FirstOrDefaultAsync(x => x.Id == id && x.MentorId == mentorId.Value);
+            }
+
             return await _context.ReadingTexts.FindAsync(id);
         }
 

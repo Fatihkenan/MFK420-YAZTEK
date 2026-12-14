@@ -22,6 +22,13 @@ namespace YAZTEK.API.Persistence
             student.Property(s => s.MentorId).IsConcurrencyToken();
             student.Property(s => s.AssignedTextIds).IsConcurrencyToken();
             student.Property(s => s.ClassName).IsConcurrencyToken();
+
+            var readingText = modelBuilder.Entity<ReadingText>();
+            readingText.HasOne<Mentor>()
+                .WithMany()
+                .HasForeignKey(t => t.MentorId)
+                .OnDelete(DeleteBehavior.Cascade);
+            readingText.HasIndex(t => t.MentorId);
         }
     }
 }

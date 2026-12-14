@@ -7,6 +7,7 @@ const emptyStudent = { name: '', className: '3-B', age: '9' };
 const emptyText = { title: '', level: 'Orta', grade: '3. sınıf', content: '', focusWords: '', mentorNote: '' };
 const emptyList = [];
 const templateLevels = ['Kolay', 'Orta', 'Zor'];
+const levelWeights = { kolay: 1, orta: 2, zor: 3 };
 
 const skillLabels = {
     main_idea: 'Ana fikir',
@@ -16,6 +17,34 @@ const skillLabels = {
     character_event_relationship: 'Karakter / olay',
     context_meaning: 'Bağlamdan anlam',
     general_evaluation: 'Genel değerlendirme',
+};
+
+const compareTurkish = (a, b) => String(a || '').localeCompare(String(b || ''), 'tr-TR', {
+    numeric: true,
+    sensitivity: 'base',
+});
+
+const normalizeClassName = (value) => String(value || '').trim().toLocaleUpperCase('tr-TR');
+
+const getLevelWeight = (level) => levelWeights[(level || '').trim().toLocaleLowerCase('tr-TR')] ?? 2;
+
+const getGradeNumber = (grade) => {
+    const match = String(grade || '').match(/\d+/);
+    return match ? Number(match[0]) : 99;
+};
+
+const compareTexts = (a, b, sortBy, sortDir) => {
+    let diff = 0;
+    if (sortBy === 'grade') {
+        diff = getGradeNumber(a.grade) - getGradeNumber(b.grade);
+        if (diff === 0) diff = compareTurkish(a.grade, b.grade);
+    } else if (sortBy === 'level') {
+        diff = getLevelWeight(a.level) - getLevelWeight(b.level);
+    } else {
+        diff = compareTurkish(a.title, b.title);
+    }
+    if (diff === 0) diff = compareTurkish(a.title, b.title);
+    return sortDir === 'asc' ? diff : -diff;
 };
 
 const formatDate = (isoDate) => {
@@ -133,13 +162,30 @@ export default function MentorPanel({
     const [activeTool, setActiveTool] = useState(null);
     const [assignedDraft, setAssignedDraft] = useState([]);
     const [assignmentMode, setAssignmentMode] = useState('students');
-    const [assignmentTextId, setAssignmentTextId] = useState('');
+    const [assignmentTextIds, setAssignmentTextIds] = useState([]);
     const [assignmentStudentIds, setAssignmentStudentIds] = useState([]);
     const [assignmentClass, setAssignmentClass] = useState('');
     const [assignmentFeedback, setAssignmentFeedback] = useState(null);
     const [wordInput, setWordInput] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
+
+    // Öğrenciler paneli arama ve sıralama
+    const [studentSearch, setStudentSearch] = useState('');
+    const [studentSortBy, setStudentSortBy] = useState('class');
+    const [studentSortDir, setStudentSortDir] = useState('asc');
+
+    // Kayıtlı metinler filtreleme ve sıralama
+    const [textGradeFilter, setTextGradeFilter] = useState('all');
+    const [textLevelFilter, setTextLevelFilter] = useState('all');
+    const [textSortBy, setTextSortBy] = useState('grade');
+    const [textSortDir, setTextSortDir] = useState('asc');
+
+    // Metin ata paneli filtreleme ve sıralama
+    const [assignGradeFilter, setAssignGradeFilter] = useState('all');
+    const [assignLevelFilter, setAssignLevelFilter] = useState('all');
+    const [assignSortBy, setAssignSortBy] = useState('grade');
+    const [assignSortDir, setAssignSortDir] = useState('asc');
 
     // OCR durumları
     const [ocrLoading, setOcrLoading] = useState(false);
@@ -151,13 +197,108 @@ export default function MentorPanel({
     const selected = students.find((student) => student.id === selectedId);
     const studentAnalyses = selected?.analyses ?? emptyList;
     const studentTests = selected?.comprehensionAttempts ?? emptyList;
-    const assignmentClasses = [...new Set(students.map((student) => student.className))].sort();
+
+    const existingTextIds = useMemo(
+        () => new Set(texts.map((text) => Number(text.id))),
+        [texts],
+    );
+
+    const selectedAssignedIds = useMemo(
+        () => (selected?.assignedTextIds ?? []).map(Number).filter((id) => existingTextIds.has(id)),
+        [selected?.assignedTextIds, existingTextIds],
+    );
+
+    const selectedAssignTextIds = useMemo(
+        () => assignmentTextIds.filter((id) => existingTextIds.has(Number(id))),
+        [assignmentTextIds, existingTextIds],
+    );
+
+    const sortedAllStudents = useMemo(() => {
+        return [...students].sort((a, b) => {
+            const classDiff = compareTurkish(a.className, b.className);
+            return classDiff !== 0 ? classDiff : compareTurkish(a.name, b.name);
+        });
+    }, [students]);
+
+    const filteredStudents = useMemo(() => {
+        const query = studentSearch.trim().toLocaleLowerCase('tr-TR');
+        const list = query
+            ? students.filter((student) => (
+                (student.name || '').toLocaleLowerCase('tr-TR').includes(query)
+                || (student.className || '').toLocaleLowerCase('tr-TR').includes(query)
+            ))
+            : [...students];
+
+        list.sort((a, b) => {
+            let diff = 0;
+            if (studentSortBy === 'class') {
+                diff = compareTurkish(a.className, b.className);
+                if (diff === 0) diff = compareTurkish(a.name, b.name);
+            } else {
+                diff = compareTurkish(a.name, b.name);
+                if (diff === 0) diff = compareTurkish(a.className, b.className);
+            }
+            return studentSortDir === 'asc' ? diff : -diff;
+        });
+
+        return list;
+    }, [students, studentSearch, studentSortBy, studentSortDir]);
+
+    const availableGrades = useMemo(
+        () => Array.from(new Set(texts.map((t) => (t.grade || '').trim()).filter(Boolean))).sort(compareTurkish),
+        [texts],
+    );
+
+    const filteredTexts = useMemo(() => {
+        return texts
+            .filter((text) => {
+                if (textGradeFilter !== 'all' && (text.grade || '').trim() !== textGradeFilter) return false;
+                if (textLevelFilter !== 'all' && (text.level || '').trim().toLocaleLowerCase('tr-TR') !== textLevelFilter.toLocaleLowerCase('tr-TR')) return false;
+                return true;
+            })
+            .sort((a, b) => compareTexts(a, b, textSortBy, textSortDir));
+    }, [texts, textGradeFilter, textLevelFilter, textSortBy, textSortDir]);
+
+    const assignFilteredTexts = useMemo(() => {
+        return texts
+            .filter((text) => {
+                if (assignGradeFilter !== 'all' && (text.grade || '').trim() !== assignGradeFilter) return false;
+                if (assignLevelFilter !== 'all' && (text.level || '').trim().toLocaleLowerCase('tr-TR') !== assignLevelFilter.toLocaleLowerCase('tr-TR')) return false;
+                return true;
+            })
+            .sort((a, b) => compareTexts(a, b, assignSortBy, assignSortDir));
+    }, [texts, assignGradeFilter, assignLevelFilter, assignSortBy, assignSortDir]);
+
+    const assignmentClassSummary = useMemo(() => {
+        const counts = new Map();
+        for (const student of students) {
+            const normalized = normalizeClassName(student.className);
+            if (!normalized) continue;
+            counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+        }
+        return Array.from(counts.entries())
+            .sort(([a], [b]) => compareTurkish(a, b))
+            .map(([name, count]) => ({ name, count }));
+    }, [students]);
+
+    const filteredAssignTextIds = useMemo(
+        () => assignFilteredTexts.map((text) => Number(text.id)),
+        [assignFilteredTexts],
+    );
+
+    const allFilteredTextsSelected = filteredAssignTextIds.length > 0
+        && filteredAssignTextIds.every((id) => selectedAssignTextIds.includes(id));
+    const someFilteredTextsSelected = filteredAssignTextIds.some((id) => selectedAssignTextIds.includes(id))
+        && !allFilteredTextsSelected;
+
     const selectedAssignmentStudents = students.filter((student) => assignmentStudentIds.includes(student.id));
-    const assignmentClassSize = students.filter((student) => student.className === assignmentClass).length;
+    const assignmentClassSize = students.filter(
+        (student) => normalizeClassName(student.className) === normalizeClassName(assignmentClass),
+    ).length;
     const assignmentTargetCount = assignmentMode === 'students'
         ? selectedAssignmentStudents.length
         : assignmentClassSize;
-    const canAssignText = assignmentTargetCount > 0 && texts.some((text) => String(text.id) === assignmentTextId);
+    const canAssignText = assignmentTargetCount > 0 && selectedAssignTextIds.length > 0;
 
     useEffect(() => {
         if (!selected && students[0]) setSelectedId(students[0].id);
@@ -167,12 +308,13 @@ export default function MentorPanel({
         setNoteDraft(selected?.note ?? '');
         setWordInput('');
         setActiveTool(null);
+        setAssignmentFeedback(null);
         setDetailTab('okuma');
     }, [selected?.id, selected?.note]);
 
     useEffect(() => {
-        setAssignedDraft(selected?.assignedTextIds ?? []);
-    }, [selected?.id, selected?.assignedTextIds]);
+        setAssignedDraft(selectedAssignedIds);
+    }, [selected?.id, selectedAssignedIds]);
 
     useEffect(() => {
         if (!studentAnalyses.some((item) => item.id === selectedAnalysisId)) {
@@ -296,7 +438,7 @@ export default function MentorPanel({
                     ? extracted.focusWords.join(', ')
                     : current.focusWords,
             }));
-            setNotice('Fotoğraftaki metin okundu ve forma aktarıldı. Kontrol edip "Metni kaydet" butonuna basabilirsin.');
+            setNotice('Fotoğraftaki metin okundu ve forma aktarıldı. Kontrol edip "Metni havuza kaydet" butonuna basabilirsin.');
         } catch (error) {
             setOcrError(error.message || 'Fotoğraftan metin çıkarılamadı.');
         } finally {
@@ -324,7 +466,11 @@ export default function MentorPanel({
         event.preventDefault();
         setBusy(true);
         try {
-            const created = await onAddStudent({ ...studentForm, age: Number(studentForm.age) });
+            const created = await onAddStudent({
+                ...studentForm,
+                className: normalizeClassName(studentForm.className) || '3-A',
+                age: Number(studentForm.age),
+            });
             setSelectedId(created.id);
             setStudentForm(emptyStudent);
             setNotice(`“${created.name}” kaydedildi. Öğrencinin giriş kodu (PIN): ${created.loginPin}`);
@@ -354,6 +500,7 @@ export default function MentorPanel({
         setBusy(true);
         try {
             await onDeleteStudent(student.id);
+            setAssignmentStudentIds((current) => current.filter((id) => id !== student.id));
             setNotice(`“${student.name}” öğrencisi silindi.`);
         } catch (error) {
             setNotice(`Öğrenci silinemedi: ${error.message}`);
@@ -375,8 +522,35 @@ export default function MentorPanel({
         }
     };
 
+    const toggleAssignTool = () => {
+        setAssignmentFeedback(null);
+        setActiveTool((current) => (current === 'assign' ? null : 'assign'));
+    };
+
+    const toggleAssignTextId = (textId) => {
+        const numericId = Number(textId);
+        setAssignmentFeedback(null);
+        setAssignmentTextIds((current) => (
+            current.includes(numericId)
+                ? current.filter((id) => id !== numericId)
+                : [...current, numericId]
+        ));
+    };
+
+    const toggleAllFilteredTexts = (checked) => {
+        setAssignmentFeedback(null);
+        setAssignmentTextIds((current) => {
+            if (checked) {
+                return Array.from(new Set([...current, ...filteredAssignTextIds]));
+            }
+            const removeSet = new Set(filteredAssignTextIds);
+            return current.filter((id) => !removeSet.has(Number(id)));
+        });
+    };
+
     const toggleAssignedId = (textId) => {
         const numericId = Number(textId);
+        setAssignmentFeedback(null);
         setAssignedDraft((current) => (
             current.includes(numericId)
                 ? current.filter((id) => id !== numericId)
@@ -387,22 +561,26 @@ export default function MentorPanel({
     const saveAssignedTexts = async (idsToSave = assignedDraft) => {
         if (!selected || !onUpdateAssignedTexts) return;
         setBusy(true);
+        setAssignmentFeedback(null);
         try {
-            await onUpdateAssignedTexts(selected.id, idsToSave);
-            setNotice(
-                idsToSave.length > 0
-                    ? `${selected.name} için ${idsToSave.length} metin atandı.`
-                    : `${selected.name} için tüm metinler görünür yapıldı.`,
-            );
-            setActiveTool(null);
+            const validIds = idsToSave.map(Number).filter((id) => existingTextIds.has(id));
+            await onUpdateAssignedTexts(selected.id, validIds);
+            const message = validIds.length > 0
+                ? `${selected.name} için ${validIds.length} metin ataması güncellendi.`
+                : `${selected.name} için tüm metin atamaları kaldırıldı.`;
+            setNotice(message);
+            setAssignmentFeedback({ message });
         } catch (error) {
-            setNotice(`Metin ataması kaydedilemedi: ${error.message}`);
+            const message = `Metin ataması kaydedilemedi: ${error.message}`;
+            setNotice(message);
+            setAssignmentFeedback({ error: true, message });
         } finally {
             setBusy(false);
         }
     };
 
     const toggleAssignmentStudent = (studentId) => {
+        setAssignmentFeedback(null);
         setAssignmentStudentIds((current) => (
             current.includes(studentId)
                 ? current.filter((id) => id !== studentId)
@@ -419,8 +597,18 @@ export default function MentorPanel({
             : { className: assignmentClass };
 
         try {
-            const count = await onAssignText({ textId: Number(assignmentTextId), ...targets });
-            setAssignmentFeedback({ message: `Metin ${count} öğrenciye atandı.` });
+            let affectedCount = 0;
+            for (const textId of selectedAssignTextIds) {
+                affectedCount = await onAssignText({ textId: Number(textId), ...targets });
+            }
+            const textCount = selectedAssignTextIds.length;
+            setAssignmentFeedback({
+                message: textCount === 1
+                    ? `1 metin ${affectedCount} öğrenciye atandı.`
+                    : `${textCount} metin ${affectedCount} öğrenciye atandı.`,
+            });
+            setAssignmentTextIds([]);
+            setAssignmentStudentIds([]);
         } catch (error) {
             setAssignmentFeedback({
                 error: true,
@@ -477,7 +665,7 @@ export default function MentorPanel({
             });
             setTextForm(emptyText);
             clearOcrPreview();
-            setNotice('Metin veritabanına kaydedildi ve öğrencinin Görevlerim ekranına eklendi.');
+            setNotice('Metin havuzuna kaydedildi. "Metin ata" bölümünden istediğin öğrenciye veya sınıfa atayabilirsin.');
         } catch (error) {
             setNotice(`Metin kaydedilemedi: ${error.message}`);
         } finally {
@@ -493,7 +681,10 @@ export default function MentorPanel({
         if (!window.confirm(`“${text.title}” metnini silmek istediğine emin misin?`)) return;
         setBusy(true);
         try {
-            if (await onDeleteText(text.id)) setNotice(`“${text.title}” metni veritabanından silindi.`);
+            if (await onDeleteText(text.id)) {
+                setAssignmentTextIds((current) => current.filter((id) => Number(id) !== Number(text.id)));
+                setNotice(`“${text.title}” metni havuzdan silindi.`);
+            }
         } catch (error) {
             setNotice(`Metin silinemedi: ${error.message}`);
         } finally {
@@ -503,12 +694,45 @@ export default function MentorPanel({
 
     return (
         <section className="izgara iki" aria-label="Mentör paneli">
-            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Yönetimi (OCR + Metin Önerici) */}
+            {/* SOL SÜTUN: Öğrenci Listesi + Öğrenci Oluştur + Metin Havuzu */}
             <div className="izgara yan-kolon">
                 <div className="kart">
-                    <h3 className="kart-baslik">Öğrenciler · {students.length} kayıt</h3>
+                    <h3 className="kart-baslik">
+                        Öğrenciler · {studentSearch.trim() ? `${filteredStudents.length} / ${students.length}` : students.length} kayıt
+                    </h3>
                     <p className="kart-alt">Bir öğrenci seç, sağdaki panel güncellensin.</p>
+
                     {students.length > 0 && (
+                        <div className="filtre-cubugu">
+                            <input
+                                type="search"
+                                className="filtre-girdi"
+                                value={studentSearch}
+                                onChange={(event) => setStudentSearch(event.target.value)}
+                                placeholder="Öğrenci adı veya sınıf ara…"
+                                aria-label="Öğrenci ara"
+                            />
+                            <select
+                                className="filtre-secim"
+                                value={studentSortBy}
+                                onChange={(event) => setStudentSortBy(event.target.value)}
+                                aria-label="Öğrenci sıralama ölçütü"
+                            >
+                                <option value="class">Sınıfa göre</option>
+                                <option value="name">Ada göre</option>
+                            </select>
+                            <button
+                                type="button"
+                                className="sirala-yon-btn"
+                                title="Sıralama yönünü değiştir"
+                                onClick={() => setStudentSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                            >
+                                {studentSortDir === 'asc' ? '↑ Artan' : '↓ Azalan'}
+                            </button>
+                        </div>
+                    )}
+
+                    {filteredStudents.length > 0 && (
                         <div className="ogrenci-baslik gizle-mobil">
                             <span className="mini-etiket">Öğrenci</span>
                             <span className="mini-etiket">Doğruluk</span>
@@ -516,33 +740,40 @@ export default function MentorPanel({
                             <span className="mini-etiket">Düzey</span>
                         </div>
                     )}
-                    {students.map((student) => (
-                        <button
-                            className="ogrenci-satir"
-                            type="button"
-                            aria-current={selectedId === student.id}
-                            onClick={() => setSelectedId(student.id)}
-                            key={student.id}
-                        >
-                            <span className="ogrenci-ad">
-                                {student.name}
-                                <small>{student.className} · Son okuma: {student.last}</small>
-                            </span>
-                            <span className="gizle-mobil">
-                                <span className="mini-olcek">
-                                    <i style={{ width: `${student.accuracy}%`, background: student.accuracyColor }} />
+
+                    <div className="ogrenci-liste-kaydirma">
+                        {filteredStudents.map((student) => (
+                            <button
+                                className="ogrenci-satir"
+                                type="button"
+                                aria-current={selectedId === student.id}
+                                onClick={() => setSelectedId(student.id)}
+                                key={student.id}
+                            >
+                                <span className="ogrenci-ad">
+                                    {student.name}
+                                    <small>{student.className} · Son okuma: {student.last}</small>
                                 </span>
-                            </span>
-                            <span className="gizle-mobil">
-                                <span className="mini-olcek">
-                                    <i style={{ width: `${Math.min(100, (student.speed / 140) * 100)}%`, background: 'var(--indigo)' }} />
+                                <span className="gizle-mobil">
+                                    <span className="mini-olcek">
+                                        <i style={{ width: `${student.accuracy}%`, background: student.accuracyColor }} />
+                                    </span>
                                 </span>
-                            </span>
-                            <span className={`durum ${student.levelClass}`}>{student.level}</span>
-                        </button>
-                    ))}
+                                <span className="gizle-mobil">
+                                    <span className="mini-olcek">
+                                        <i style={{ width: `${Math.min(100, (student.speed / 140) * 100)}%`, background: 'var(--indigo)' }} />
+                                    </span>
+                                </span>
+                                <span className={`durum ${student.levelClass}`}>{student.level}</span>
+                            </button>
+                        ))}
+                    </div>
+
                     {students.length === 0 && (
                         <p className="bos-durum">Henüz öğrenci yok. Aşağıdaki formdan ilk öğrencini oluştur.</p>
+                    )}
+                    {students.length > 0 && filteredStudents.length === 0 && (
+                        <p className="bos-durum">Aramana uygun öğrenci bulunamadı.</p>
                     )}
                     <p className="aciklama">
                         Düzey eşikleri Akyol (2011) ölçütlerine göre hesaplanır: %96–100 bağımsız, %90–95 öğretimsel, %90 altı destek gerektirir.
@@ -572,7 +803,7 @@ export default function MentorPanel({
                 <form className="kart yonetim-formu" onSubmit={addText}>
                     <h3 className="kart-baslik">Okuma metni oluştur</h3>
                     <p className="kart-alt">
-                        Metni elle yazabilir, aşağıdan seviyeye göre farklı metin önerebilir veya fotoğraf yükleyebilirsin. Toplam {texts.length} metin var.
+                        Kaydedilen metinler kendi metin havuzuna eklenir; öğrencilere yalnızca "Metin ata" ile gönderdiğin metinler görünür.
                     </p>
 
                     {/* OCR Fotoğraf Yükleme Alanı */}
@@ -714,12 +945,58 @@ export default function MentorPanel({
                             onChange={(event) => setTextForm({ ...textForm, mentorNote: event.target.value })}
                         />
                     </label>
-                    <button className="buton birincil" type="submit" disabled={busy || ocrLoading}>Metni kaydet</button>
+                    <button className="buton birincil" type="submit" disabled={busy || ocrLoading}>Metni havuza kaydet</button>
 
                     <div className="metin-yonetim-listesi" aria-label="Kayıtlı okuma metinleri">
-                        <h4>Kayıtlı metinler ({texts.length})</h4>
-                        <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '8px', paddingRight: '4px' }}>
-                            {texts.map((text) => (
+                        <h4>
+                            Kayıtlı metinler ({filteredTexts.length === texts.length ? texts.length : `${filteredTexts.length} / ${texts.length}`})
+                        </h4>
+
+                        <div className="filtre-cubugu">
+                            <select
+                                className="filtre-secim"
+                                value={textGradeFilter}
+                                onChange={(event) => setTextGradeFilter(event.target.value)}
+                                aria-label="Sınıfa göre metin filtrele"
+                            >
+                                <option value="all">Tüm sınıflar</option>
+                                {availableGrades.map((grade) => (
+                                    <option key={grade} value={grade}>{grade}</option>
+                                ))}
+                            </select>
+                            <select
+                                className="filtre-secim"
+                                value={textLevelFilter}
+                                onChange={(event) => setTextLevelFilter(event.target.value)}
+                                aria-label="Zorluğa göre metin filtrele"
+                            >
+                                <option value="all">Tüm düzeyler</option>
+                                <option value="Kolay">Kolay</option>
+                                <option value="Orta">Orta</option>
+                                <option value="Zor">Zor</option>
+                            </select>
+                            <select
+                                className="filtre-secim"
+                                value={textSortBy}
+                                onChange={(event) => setTextSortBy(event.target.value)}
+                                aria-label="Metin sıralama ölçütü"
+                            >
+                                <option value="grade">Sınıfa göre</option>
+                                <option value="level">Zorluğa göre</option>
+                                <option value="title">Başlığa göre</option>
+                            </select>
+                            <button
+                                type="button"
+                                className="sirala-yon-btn"
+                                title="Sıralama yönünü değiştir"
+                                onClick={() => setTextSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                            >
+                                {textSortDir === 'asc' ? '↑ Artan' : '↓ Azalan'}
+                            </button>
+                        </div>
+
+                        <div className="liste-kaydirma">
+                            {filteredTexts.map((text) => (
                                 <div className="metin-yonetim-satiri" key={text.id}>
                                     <span>
                                         <strong>{text.title}</strong>
@@ -737,12 +1014,15 @@ export default function MentorPanel({
                                     </button>
                                 </div>
                             ))}
+                            {filteredTexts.length === 0 && (
+                                <p className="bos-durum">Seçilen filtrelere uygun kayıtlı metin yok.</p>
+                            )}
                         </div>
                     </div>
                 </form>
             </div>
 
-            {/* SAĞ SÜTUN: Seçili Öğrenci Performansı (3 Sekmeli) + PDF Karne + Geri Bildirim */}
+            {/* SAĞ SÜTUN: Seçili Öğrenci Performansı + Geri Bildirim + Metin Atama */}
             <div className="izgara yan-kolon">
                 {notice && (
                     <div className="kart" style={{ padding: '12px 16px' }} role="status">
@@ -792,7 +1072,7 @@ export default function MentorPanel({
 
                             <p className="kart-alt">
                                 {selected.className} · {selected.age} yaş · {selected.sessionCount ?? 0} oturum ·{' '}
-                                {selected.assignedTextIds?.length ? `${selected.assignedTextIds.length} özel metin` : 'Tüm metinler açık'}
+                                {selectedAssignedIds.length ? `${selectedAssignedIds.length} atanmış metin` : 'Henüz metin atanmadı'}
                             </p>
 
                             <div
@@ -823,7 +1103,7 @@ export default function MentorPanel({
                                 </button>
                             </div>
 
-                            <div className="izgara dort mini-aralik">
+                            <div className="izgara mentor-metrikler mini-aralik">
                                 <dl className="metrik"><dt>Doğruluk</dt><dd>{displayedAccuracy}<small>%</small></dd></dl>
                                 <dl className="metrik"><dt>Hız</dt><dd>{displayedSpeed}</dd></dl>
                                 <dl className="metrik"><dt>Anlama</dt><dd>{selected.comprehension ?? 0}<small>/7</small></dd></dl>
@@ -1128,18 +1408,21 @@ export default function MentorPanel({
                             <div className="buton-sira">
                                 <button className="buton birincil" type="button" disabled={busy} onClick={saveMentorNote}>Notu gönder</button>
                                 <button
-                                    className="buton ikincil"
+                                    className={activeTool === 'assign' ? 'buton birincil' : 'buton ikincil'}
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => setActiveTool((current) => (current === 'assign' ? null : 'assign'))}
+                                    onClick={toggleAssignTool}
                                 >
                                     Metin ata
                                 </button>
                                 <button
-                                    className="buton ikincil"
+                                    className={activeTool === 'words' ? 'buton birincil' : 'buton ikincil'}
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => setActiveTool((current) => (current === 'words' ? null : 'words'))}
+                                    onClick={() => {
+                                        setAssignmentFeedback(null);
+                                        setActiveTool((current) => (current === 'words' ? null : 'words'));
+                                    }}
                                 >
                                     Tekrar kelimesi ekle
                                 </button>
@@ -1167,40 +1450,143 @@ export default function MentorPanel({
                                             Sınıf bazlı atama
                                         </button>
                                     </div>
-                                    <div className="yonetim-formu">
-                                        <label>
-                                            Atanacak metin
-                                            <select value={assignmentTextId} disabled={busy} onChange={(event) => setAssignmentTextId(event.target.value)}>
-                                                <option value="">Metin seçin</option>
-                                                {texts.map((text) => <option key={text.id} value={text.id}>{text.title}</option>)}
-                                            </select>
-                                        </label>
-                                        {assignmentMode === 'class' && (
-                                            <label>
-                                                Sınıf
-                                                <select value={assignmentClass} disabled={busy} onChange={(event) => setAssignmentClass(event.target.value)}>
-                                                    <option value="">Sınıf seçin</option>
-                                                    {assignmentClasses.map((className) => <option key={className}>{className}</option>)}
-                                                </select>
+
+                                    {/* Atanacak Metinler için Filtreleme + Sıralama */}
+                                    <div className="filtre-cubugu">
+                                        <select
+                                            className="filtre-secim"
+                                            value={assignGradeFilter}
+                                            onChange={(event) => setAssignGradeFilter(event.target.value)}
+                                            aria-label="Atama sınıf filtresi"
+                                        >
+                                            <option value="all">Tüm sınıflar</option>
+                                            {availableGrades.map((grade) => (
+                                                <option key={grade} value={grade}>{grade}</option>
+                                            ))}
+                                        </select>
+                                        <select
+                                            className="filtre-secim"
+                                            value={assignLevelFilter}
+                                            onChange={(event) => setAssignLevelFilter(event.target.value)}
+                                            aria-label="Atama zorluk filtresi"
+                                        >
+                                            <option value="all">Tüm düzeyler</option>
+                                            <option value="Kolay">Kolay</option>
+                                            <option value="Orta">Orta</option>
+                                            <option value="Zor">Zor</option>
+                                        </select>
+                                        <select
+                                            className="filtre-secim"
+                                            value={assignSortBy}
+                                            onChange={(event) => setAssignSortBy(event.target.value)}
+                                            aria-label="Atama metin sıralaması"
+                                        >
+                                            <option value="grade">Sınıfa göre</option>
+                                            <option value="level">Zorluğa göre</option>
+                                            <option value="title">Başlığa göre</option>
+                                        </select>
+                                        <button
+                                            type="button"
+                                            className="sirala-yon-btn"
+                                            title="Sıralama yönünü değiştir"
+                                            onClick={() => setAssignSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                                        >
+                                            {assignSortDir === 'asc' ? '↑ Artan' : '↓ Azalan'}
+                                        </button>
+                                    </div>
+
+                                    {/* Çoklu Seçimli, Sabit Yükseklikli Kaydırmalı Metin Listesi */}
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                        <span className="atama-bolum-etiket">
+                                            Atanacak metinler ({assignFilteredTexts.length}) · {selectedAssignTextIds.length} seçili
+                                        </span>
+                                        {filteredAssignTextIds.length > 0 && (
+                                            <label className="atama-secimi" style={{ padding: 0 }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={allFilteredTextsSelected}
+                                                    ref={(input) => {
+                                                        if (input) input.indeterminate = someFilteredTextsSelected;
+                                                    }}
+                                                    disabled={busy}
+                                                    onChange={(event) => toggleAllFilteredTexts(event.target.checked)}
+                                                />
+                                                Tümünü seç
                                             </label>
                                         )}
                                     </div>
+
+                                    <div className="atama-metin-listesi" role="group" aria-label="Atanacak metinleri seçin">
+                                        {assignFilteredTexts.map((text) => {
+                                            const numericId = Number(text.id);
+                                            const isChosen = selectedAssignTextIds.includes(numericId);
+                                            const levelClass = (text.level || 'Orta').toLocaleLowerCase('tr-TR');
+                                            return (
+                                                <label
+                                                    key={text.id}
+                                                    className={`atama-metin-satir ${isChosen ? 'secili' : ''}`}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isChosen}
+                                                        disabled={busy}
+                                                        onChange={() => toggleAssignTextId(numericId)}
+                                                    />
+                                                    <span className="atama-metin-bilgi">
+                                                        <strong>{text.title}</strong>
+                                                        <small>{text.grade}</small>
+                                                    </span>
+                                                    <span className={`etiket ${levelClass}`}>{text.level}</span>
+                                                </label>
+                                            );
+                                        })}
+                                        {assignFilteredTexts.length === 0 && (
+                                            <p className="bos-durum" style={{ margin: 0 }}>Filtreye uygun metin bulunamadı.</p>
+                                        )}
+                                    </div>
+
+                                    {assignmentMode === 'class' && (
+                                        <div className="yonetim-formu">
+                                            <label>
+                                                Sınıf
+                                                <select
+                                                    value={assignmentClass}
+                                                    disabled={busy}
+                                                    onChange={(event) => {
+                                                        setAssignmentClass(event.target.value);
+                                                        setAssignmentFeedback(null);
+                                                    }}
+                                                >
+                                                    <option value="">Sınıf seçin</option>
+                                                    {assignmentClassSummary.map((item) => (
+                                                        <option key={item.name} value={item.name}>
+                                                            {item.name} ({item.count} öğrenci)
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </label>
+                                        </div>
+                                    )}
+
                                     {assignmentMode === 'students' && (
                                         <>
                                             <label className="atama-secimi">
                                                 <input
                                                     type="checkbox"
-                                                    checked={assignmentTargetCount === students.length}
+                                                    checked={students.length > 0 && assignmentTargetCount === students.length}
                                                     ref={(input) => {
                                                         if (input) input.indeterminate = assignmentTargetCount > 0 && assignmentTargetCount < students.length;
                                                     }}
-                                                    disabled={busy}
-                                                    onChange={(event) => setAssignmentStudentIds(event.target.checked ? students.map((student) => student.id) : [])}
+                                                    disabled={busy || students.length === 0}
+                                                    onChange={(event) => {
+                                                        setAssignmentFeedback(null);
+                                                        setAssignmentStudentIds(event.target.checked ? students.map((student) => student.id) : []);
+                                                    }}
                                                 />
-                                                Tümünü seç / seçimi kaldır
+                                                Tüm öğrencileri seç / seçimi kaldır
                                             </label>
                                             <div className="atama-ogrencileri" role="group" aria-label="Atanacak öğrenciler">
-                                                {students.map((student) => (
+                                                {sortedAllStudents.map((student) => (
                                                     <label className="atama-secimi" key={student.id}>
                                                         <input
                                                             type="checkbox"
@@ -1214,39 +1600,60 @@ export default function MentorPanel({
                                             </div>
                                         </>
                                     )}
-                                    <p className="kart-alt" aria-live="polite">
-                                        {assignmentMode === 'students' ? 'Seçilen öğrenci sayısı' : 'Sınıftaki öğrenci sayısı'} · {assignmentTargetCount}
+
+                                    <p className="kart-alt" style={{ marginBottom: '4px' }} aria-live="polite">
+                                        Seçilen metin · {selectedAssignTextIds.length} ·{' '}
+                                        {assignmentMode === 'students' ? 'Seçilen öğrenci' : 'Sınıftaki öğrenci'} · {assignmentTargetCount}
                                     </p>
+
                                     <div className="buton-sira" style={{ marginTop: 0 }}>
                                         <button className="buton birincil" type="button" disabled={!canAssignText || busy} onClick={submitAssignment}>
-                                            Metni ata
+                                            {assignmentMode === 'class'
+                                                ? `Sınıfa ata${selectedAssignTextIds.length > 0 ? ` (${selectedAssignTextIds.length} metin)` : ''}`
+                                                : `Seçili öğrencilere ata${selectedAssignTextIds.length > 0 ? ` (${selectedAssignTextIds.length} metin)` : ''}`}
                                         </button>
                                     </div>
+
                                     {assignmentFeedback && (
                                         <p className={assignmentFeedback.error ? 'analiz-uyari' : 'form-bildirim'} role={assignmentFeedback.error ? 'alert' : 'status'}>
                                             {assignmentFeedback.message}
                                         </p>
                                     )}
+
                                     {assignmentMode === 'students' && (
-                                        <details>
-                                            <summary>{selected.name} için mevcut atamaları düzenle</summary>
-                                            {texts.map((text) => (
-                                                <label key={text.id} className="atama-secimi">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={assignedDraft.includes(Number(text.id))}
-                                                        disabled={busy}
-                                                        onChange={() => toggleAssignedId(text.id)}
-                                                    />
-                                                    <span><strong>{text.title}</strong> ({text.level} · {text.grade})</span>
-                                                </label>
-                                            ))}
+                                        <details className="atama-duzenle-detay">
+                                            <summary>{selected.name} için mevcut atamaları düzenle ({assignedDraft.length} seçili)</summary>
+                                            <div className="atama-metin-listesi" style={{ marginTop: '8px' }}>
+                                                {assignFilteredTexts.map((text) => (
+                                                    <label key={text.id} className="atama-metin-satir">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={assignedDraft.includes(Number(text.id))}
+                                                            disabled={busy}
+                                                            onChange={() => toggleAssignedId(text.id)}
+                                                        />
+                                                        <span className="atama-metin-bilgi">
+                                                            <strong>{text.title}</strong>
+                                                            <small>{text.grade}</small>
+                                                        </span>
+                                                        <span className={`etiket ${(text.level || 'Orta').toLocaleLowerCase('tr-TR')}`}>{text.level}</span>
+                                                    </label>
+                                                ))}
+                                                {assignFilteredTexts.length === 0 && (
+                                                    <p className="bos-durum" style={{ margin: 0 }}>Filtreye uygun metin bulunamadı.</p>
+                                                )}
+                                            </div>
                                             <div className="buton-sira" style={{ marginTop: '10px' }}>
-                                                <button className="buton birincil" type="button" disabled={busy || assignedDraft.length === 0} onClick={() => saveAssignedTexts(assignedDraft)}>
+                                                <button className="buton birincil" type="button" disabled={busy} onClick={() => saveAssignedTexts(assignedDraft)}>
                                                     Atamaları kaydet
                                                 </button>
-                                                <button className="buton ikincil" type="button" disabled={busy} onClick={() => saveAssignedTexts([])}>
-                                                    Kısıtlamayı kaldır (hepsi açık)
+                                                <button
+                                                    className="buton ikincil"
+                                                    type="button"
+                                                    disabled={busy || selectedAssignedIds.length === 0}
+                                                    onClick={() => saveAssignedTexts([])}
+                                                >
+                                                    Tüm atamaları kaldır
                                                 </button>
                                             </div>
                                         </details>

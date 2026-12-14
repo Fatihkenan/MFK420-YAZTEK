@@ -1,6 +1,7 @@
-﻿using System.Net.Http.Headers;
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Net.Http.Headers;
+using System.Security.Claims;
 using YAZTEK.API.DTOs;
 using YAZTEK.API.Services;
 
@@ -17,34 +18,77 @@ namespace YAZTEK.API.Controllers
         };
 
         private readonly IReadingTextService _service;
+        private readonly IStudentService _studentService;
         private readonly IConfiguration _configuration;
+        private int UserId => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : 0;
 
-        public ReadingTextsController(IReadingTextService service, IConfiguration configuration)
+        public ReadingTextsController(
+            IReadingTextService service,
+            IStudentService studentService,
+            IConfiguration configuration)
         {
             _service = service;
+            _studentService = studentService;
             _configuration = configuration;
         }
 
         [HttpGet]
         public async Task<ActionResult<List<ReadingTextDto>>> GetAll([FromQuery] int? gradeLevel)
         {
-            var texts = await _service.GetAllAsync(gradeLevel);
-            return Ok(texts);
+            if (UserId <= 0) return Unauthorized();
+
+            if (User.IsInRole("Mentor"))
+            {
+                var mentorTexts = await _service.GetAllAsync(gradeLevel, UserId);
+                return Ok(mentorTexts);
+            }
+
+            if (User.IsInRole("Student"))
+            {
+                var student = await _studentService.GetStudentByIdAsync(UserId);
+                if (student is null) return NotFound("Öğrenci bulunamadı.");
+                if (student.AssignedTextIds.Count == 0) return Ok(new List<ReadingTextDto>());
+
+                var assignedTexts = await _service.GetByIdsAsync(student.AssignedTextIds, gradeLevel);
+                return Ok(assignedTexts);
+            }
+
+            return Forbid();
         }
 
         [HttpGet("{id:int}")]
         public async Task<ActionResult<ReadingTextDto>> GetById(int id)
         {
-            var text = await _service.GetByIdAsync(id);
-            if (text is null) return NotFound();
-            return Ok(text);
+            if (UserId <= 0) return Unauthorized();
+
+            if (User.IsInRole("Mentor"))
+            {
+                var text = await _service.GetByIdAsync(id, UserId);
+                if (text is null) return NotFound();
+                return Ok(text);
+            }
+
+            if (User.IsInRole("Student"))
+            {
+                var student = await _studentService.GetStudentByIdAsync(UserId);
+                if (student is null || !student.AssignedTextIds.Contains(id))
+                    return Forbid();
+
+                var text = await _service.GetByIdAsync(id);
+                if (text is null) return NotFound();
+                return Ok(text);
+            }
+
+            return Forbid();
         }
 
         [Authorize(Roles = "Mentor")]
         [HttpPost]
         public async Task<ActionResult<ReadingTextDto>> Create([FromBody] CreateReadingTextDto dto)
         {
-            var created = await _service.CreateAsync(dto);
+            if (UserId <= 0) return Unauthorized();
+
+            var created = await _service.CreateAsync(dto, UserId);
             return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
         }
 
@@ -104,7 +148,9 @@ namespace YAZTEK.API.Controllers
         [HttpPut("{id:int}")]
         public async Task<IActionResult> Update(int id, [FromBody] CreateReadingTextDto dto)
         {
-            var updated = await _service.UpdateAsync(id, dto);
+            if (UserId <= 0) return Unauthorized();
+
+            var updated = await _service.UpdateAsync(id, dto, UserId);
             if (!updated) return NotFound();
             return NoContent();
         }
@@ -113,7 +159,9 @@ namespace YAZTEK.API.Controllers
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {
-            var deleted = await _service.DeleteAsync(id);
+            if (UserId <= 0) return Unauthorized();
+
+            var deleted = await _service.DeleteAsync(id, UserId);
             if (!deleted) return NotFound();
             return NoContent();
         }

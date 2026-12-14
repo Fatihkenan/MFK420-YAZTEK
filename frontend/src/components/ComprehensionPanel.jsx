@@ -14,11 +14,20 @@ const skills = {
 const statuses = { Correct: 'Doğru', Partial: 'Kısmen doğru', Incorrect: 'Yanlış', ReviewRequired: 'Değerlendirilemedi' };
 const newKey = () => window.crypto?.randomUUID?.() ?? `00000000-0000-4000-8000-${String(Date.now()).padStart(12, '0').slice(-12)}`;
 
+const matchesText = (record, text) => (
+    (record.readingTextId != null && String(record.readingTextId) === String(text.id))
+    || String(record.textKey) === String(text.id)
+    || (record.textTitle && record.textTitle.trim().toLocaleLowerCase('tr-TR') === text.title.trim().toLocaleLowerCase('tr-TR'))
+);
+
 export default function ComprehensionPanel({
     selectedText,
     texts = [],
     onSelectText,
+    onNavigate,
     studentProfile,
+    analyses = [],
+    comprehensionAttempts = [],
     onAttemptSubmitted,
 }) {
     const studentId = studentProfile.id;
@@ -34,6 +43,23 @@ export default function ComprehensionPanel({
 
     const closeCelebration = useCallback(() => setCelebration(null), []);
 
+    // Yalnızca öğrencinin en az bir kez okuduğu metinler
+    const readTexts = useMemo(
+        () => texts.filter((text) => analyses.some((item) => matchesText(item, text))),
+        [analyses, texts],
+    );
+
+    const activeText = useMemo(() => {
+        if (readTexts.length === 0) return null;
+        return readTexts.find((text) => String(text.id) === String(selectedText?.id)) ?? readTexts[0];
+    }, [readTexts, selectedText?.id]);
+
+    useEffect(() => {
+        if (activeText && String(activeText.id) !== String(selectedText?.id)) {
+            onSelectText?.(activeText.id);
+        }
+    }, [activeText, onSelectText, selectedText?.id]);
+
     useEffect(() => {
         setAttempt(null);
         setAnswers({});
@@ -41,7 +67,7 @@ export default function ComprehensionPanel({
         setError('');
         setCelebration(null);
         inFlightKey.current = null;
-    }, [selectedText.id, studentId]);
+    }, [activeText?.id, studentId]);
 
     const answeredCount = useMemo(() => attempt?.questions.filter((question) => {
         const answer = answers[question.id];
@@ -53,8 +79,27 @@ export default function ComprehensionPanel({
         [result],
     );
 
+    const bestScoreByTextId = useMemo(() => {
+        const map = new Map();
+        for (const text of readTexts) {
+            const attemptsForText = comprehensionAttempts.filter((item) => matchesText(item, text));
+            if (attemptsForText.length === 0) continue;
+            const best = attemptsForText.reduce(
+                (max, curr) => ((curr.totalScore ?? 0) > (max?.totalScore ?? -1) ? curr : max),
+                null,
+            );
+            if (best) {
+                map.set(String(text.id), {
+                    score: Number(best.totalScore ?? 0),
+                    maxScore: best.maxScore ?? 7,
+                });
+            }
+        }
+        return map;
+    }, [comprehensionAttempts, readTexts]);
+
     const startAttempt = async () => {
-        if (loading) return;
+        if (loading || !activeText) return;
         const idempotencyKey = newKey();
         inFlightKey.current = idempotencyKey;
         setLoading(true);
@@ -64,7 +109,7 @@ export default function ComprehensionPanel({
         setAnswers({});
         setCelebration(null);
         try {
-            const generated = await createComprehensionAttempt({ selectedText, studentId, idempotencyKey });
+            const generated = await createComprehensionAttempt({ selectedText: activeText, studentId, idempotencyKey });
             if (generated.status !== 'Ready' || generated.questions?.length !== 7) {
                 throw new Error(generated.error ?? 'Soru seti henüz hazır değil. Biraz sonra yeniden deneyin.');
             }
@@ -125,6 +170,21 @@ export default function ComprehensionPanel({
         }
     };
 
+    if (!activeText) {
+        return (
+            <div className="kart">
+                <h3 className="kart-baslik">Okuduğunu anlama</h3>
+                <p className="kart-alt">Anlama soruları yalnızca okuduğun metinler için açılır.</p>
+                <div className="anlama-baslangic">
+                    <p>Henüz tamamladığın bir okuma yok. Önce bir metni sesli oku, ardından bu metnin 7 soruluk anlama testi burada açılacak.</p>
+                    <button className="buton birincil" type="button" onClick={() => onNavigate?.('gorevler')}>
+                        Görevlerime git
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     const score = result ? result.totalScore : answeredCount;
     const displayedScore = result && score == null ? '—' : Number(score).toLocaleString('tr-TR');
     const scoreWidth = score == null ? 0 : (Number(score) / 7) * 100;
@@ -135,27 +195,50 @@ export default function ComprehensionPanel({
             <div className="izgara iki anlama-izgara">
                 <div className="kart">
                     <h3 className="kart-baslik">Okuduğunu anlama</h3>
-                    <p className="kart-alt">{selectedText.title} metnine göre 7 çoktan seçmeli anlama sorusu.</p>
+                    <p className="kart-alt">{activeText.title} metnine göre 7 çoktan seçmeli anlama sorusu.</p>
 
-                    {texts.length > 1 && (
-                        <div style={{ marginBottom: '14px' }}>
-                            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.9rem' }}>
-                                <span>Test çözmek istediğin okuma metni</span>
-                                <select
-                                    value={String(selectedText.id)}
-                                    disabled={loading || submitting}
-                                    onChange={(event) => {
-                                        const chosen = texts.find((t) => String(t.id) === event.target.value);
-                                        if (chosen) onSelectText?.(chosen.id);
-                                    }}
-                                >
-                                    {texts.map((text) => (
-                                        <option key={text.id} value={String(text.id)}>
-                                            {text.title} ({text.level} · {text.grade})
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
+                    {readTexts.length > 1 && (
+                        <div className="anlama-metin-secim">
+                            <div className="anlama-metin-baslik">
+                                <span>Okuduğun metinlerden birini seç</span>
+                                <small>{readTexts.length} okunmuş metin</small>
+                            </div>
+                            <div className="anlama-metin-listesi" role="radiogroup" aria-label="Okuduğun metinlerden birini seç">
+                                {readTexts.map((text) => {
+                                    const isSelected = String(text.id) === String(activeText.id);
+                                    const levelLabel = text.level || 'Orta';
+                                    const levelClass = levelLabel.toLocaleLowerCase('tr-TR');
+                                    const best = bestScoreByTextId.get(String(text.id));
+
+                                    return (
+                                        <button
+                                            key={text.id}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={isSelected}
+                                            disabled={loading || submitting}
+                                            className={`anlama-metin-satir ${isSelected ? 'secili' : ''}`}
+                                            onClick={() => {
+                                                if (!isSelected) onSelectText?.(text.id);
+                                            }}
+                                        >
+                                            <span className="anlama-metin-nokta" aria-hidden="true" />
+                                            <span className="anlama-metin-bilgi">
+                                                <strong>{text.title}</strong>
+                                                <small>{text.grade}</small>
+                                            </span>
+                                            <span className="anlama-metin-etiketler">
+                                                {best && (
+                                                    <span className="analiz-durum okundu">
+                                                        ✓ {best.score.toLocaleString('tr-TR')}/{best.maxScore}
+                                                    </span>
+                                                )}
+                                                <span className={`etiket ${levelClass}`}>{levelLabel}</span>
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
                     )}
 

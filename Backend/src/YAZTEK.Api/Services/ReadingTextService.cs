@@ -14,25 +14,32 @@ namespace YAZTEK.API.Services
             _repository = repository;
         }
 
-        public async Task<List<ReadingTextDto>> GetAllAsync(int? gradeLevel = null)
+        public async Task<List<ReadingTextDto>> GetAllAsync(int? gradeLevel = null, int? mentorId = null)
         {
-            var texts = await _repository.GetAllAsync(gradeLevel);
+            var texts = await _repository.GetAllAsync(gradeLevel, mentorId);
             return texts.Select(MapToDto).ToList();
         }
 
-        public async Task<ReadingTextDto?> GetByIdAsync(int id)
+        public async Task<List<ReadingTextDto>> GetByIdsAsync(IEnumerable<int> ids, int? gradeLevel = null)
         {
-            var text = await _repository.GetByIdAsync(id);
+            var texts = await _repository.GetByIdsAsync(ids, gradeLevel);
+            return texts.Select(MapToDto).ToList();
+        }
+
+        public async Task<ReadingTextDto?> GetByIdAsync(int id, int? mentorId = null)
+        {
+            var text = await _repository.GetByIdAsync(id, mentorId);
             return text is null ? null : MapToDto(text);
         }
 
-        public async Task<ReadingTextDto> CreateAsync(CreateReadingTextDto dto)
+        public async Task<ReadingTextDto> CreateAsync(CreateReadingTextDto dto, int? mentorId = null)
         {
             var gradeLevel = dto.GradeLevel > 0 ? dto.GradeLevel : ExtractGradeLevel(dto.Grade);
             var grade = string.IsNullOrWhiteSpace(dto.Grade) ? $"{gradeLevel}. sınıf" : dto.Grade.Trim();
 
             var entity = new ReadingText
             {
+                MentorId = mentorId,
                 Title = dto.Title.Trim(),
                 Content = dto.Content.Trim(),
                 Level = string.IsNullOrWhiteSpace(dto.Level) ? "Orta" : dto.Level.Trim(),
@@ -50,9 +57,9 @@ namespace YAZTEK.API.Services
             return MapToDto(created);
         }
 
-        public async Task<bool> UpdateAsync(int id, CreateReadingTextDto dto)
+        public async Task<bool> UpdateAsync(int id, CreateReadingTextDto dto, int? mentorId = null)
         {
-            var existing = await _repository.GetByIdAsync(id);
+            var existing = await _repository.GetByIdAsync(id, mentorId);
             if (existing is null) return false;
 
             var gradeLevel = dto.GradeLevel > 0 ? dto.GradeLevel : ExtractGradeLevel(dto.Grade);
@@ -72,9 +79,9 @@ namespace YAZTEK.API.Services
             return true;
         }
 
-        public async Task<bool> DeleteAsync(int id)
+        public async Task<bool> DeleteAsync(int id, int? mentorId = null)
         {
-            var existing = await _repository.GetByIdAsync(id);
+            var existing = await _repository.GetByIdAsync(id, mentorId);
             if (existing is null) return false;
 
             await _repository.DeleteAsync(existing);

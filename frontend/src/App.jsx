@@ -126,16 +126,18 @@ export default function App() {
                     getComprehensionAttempts(studentId).catch(() => []),
                 ]);
 
-                const activeTexts = loadedTexts.length > 0 ? loadedTexts : defaultReadingTexts;
+                const assignedSet = new Set((me.assignedTextIds ?? []).map(Number));
+                const assignedTexts = loadedTexts.filter((text) => assignedSet.has(Number(text.id)));
+
                 setStudents([me]);
                 setStudentProfile({ id: me.id, name: me.name });
-                setTexts(activeTexts);
+                setTexts(loadedTexts);
                 setAnalyses(loadedAnalyses);
                 setComprehensionAttempts(loadedComprehension);
                 setSelectedTextId((current) => (
-                    activeTexts.some((text) => String(text.id) === String(current))
+                    assignedTexts.some((text) => String(text.id) === String(current))
                         ? current
-                        : activeTexts[0]?.id ?? null
+                        : assignedTexts[0]?.id ?? null
                 ));
             }
 
@@ -149,12 +151,25 @@ export default function App() {
         if (!getAuthToken()) return;
         const studentKey = role === 'ogrenci' ? studentProfile?.id : null;
         try {
-            const [freshAnalyses, freshComprehension] = await Promise.all([
-                getReadingAnalyses(studentKey).catch(() => null),
-                getComprehensionAttempts(studentKey).catch(() => null),
-            ]);
-            if (freshAnalyses) setAnalyses(freshAnalyses);
-            if (freshComprehension) setComprehensionAttempts(freshComprehension);
+            if (role === 'ogrenci') {
+                const [me, freshTexts, freshAnalyses, freshComprehension] = await Promise.all([
+                    getCurrentStudent().catch(() => null),
+                    getReadingTexts().catch(() => null),
+                    getReadingAnalyses(studentKey).catch(() => null),
+                    getComprehensionAttempts(studentKey).catch(() => null),
+                ]);
+                if (me) setStudents([me]);
+                if (freshTexts) setTexts(freshTexts);
+                if (freshAnalyses) setAnalyses(freshAnalyses);
+                if (freshComprehension) setComprehensionAttempts(freshComprehension);
+            } else {
+                const [freshAnalyses, freshComprehension] = await Promise.all([
+                    getReadingAnalyses(studentKey).catch(() => null),
+                    getComprehensionAttempts(studentKey).catch(() => null),
+                ]);
+                if (freshAnalyses) setAnalyses(freshAnalyses);
+                if (freshComprehension) setComprehensionAttempts(freshComprehension);
+            }
         } catch {
             // Mevcut veriyi koru
         }
@@ -230,15 +245,19 @@ export default function App() {
     );
 
     const studentTexts = useMemo(() => {
-        if (!activeStudent?.assignedTextIds?.length) return texts;
-        const assigned = texts.filter((t) => activeStudent.assignedTextIds.includes(Number(t.id)));
-        return assigned.length > 0 ? assigned : texts;
+        const assignedIds = activeStudent?.assignedTextIds ?? [];
+        if (assignedIds.length === 0) return [];
+        const assignedSet = new Set(assignedIds.map(Number));
+        return texts.filter((t) => assignedSet.has(Number(t.id)));
     }, [activeStudent?.assignedTextIds, texts]);
 
     const selectedText = useMemo(() => {
-        const pool = role === 'ogrenci' ? studentTexts : texts;
-        return pool.find((text) => String(text.id) === String(selectedTextId))
-            ?? pool[0]
+        if (role === 'ogrenci') {
+            if (studentTexts.length === 0) return null;
+            return studentTexts.find((text) => String(text.id) === String(selectedTextId))
+                ?? studentTexts[0];
+        }
+        return texts.find((text) => String(text.id) === String(selectedTextId))
             ?? texts[0]
             ?? defaultReadingTexts[0];
     }, [role, selectedTextId, studentTexts, texts]);
@@ -263,6 +282,7 @@ export default function App() {
 
     useEffect(() => {
         if (selectedTextId != null) window.localStorage.setItem('yaztek-selected-text', JSON.stringify(selectedTextId));
+        else window.localStorage.removeItem('yaztek-selected-text');
     }, [selectedTextId]);
 
     useEffect(() => {
@@ -406,19 +426,28 @@ export default function App() {
             {role === 'ogrenci' && studentProfile && (
                 <section aria-label="Öğrenci paneli">
                     <StudentNavigation activeScreen={studentScreen} onScreenChange={navigateStudent} />
-                    <StudentPanel
-                        onNavigate={navigateStudent}
-                        texts={studentTexts}
-                        selectedText={selectedText}
-                        onSelectText={setSelectedTextId}
-                        studentProfile={studentProfile}
-                        studentMentorNote={studentMentorNote}
-                        studentPracticeWords={activeStudent?.practiceWords ?? []}
-                        analyses={activeStudentAnalyses}
-                        comprehensionAttempts={activeStudentComprehension}
-                        onAnalysisComplete={refreshHistory}
-                        onAttemptSubmitted={refreshHistory}
-                    />
+                    {(studentScreen === 'okuma' || studentScreen === 'anlama') && !selectedText ? (
+                        <div className="kart bos-durum" style={{ marginTop: '16px' }}>
+                            <h3 className="kart-baslik">Henüz atanmış okuma metnin yok</h3>
+                            <p className="kart-alt">
+                                Öğretmenin sana bir metin atadığında burada görünecek.
+                            </p>
+                        </div>
+                    ) : (
+                        <StudentPanel
+                            onNavigate={navigateStudent}
+                            texts={studentTexts}
+                            selectedText={selectedText}
+                            onSelectText={setSelectedTextId}
+                            studentProfile={studentProfile}
+                            studentMentorNote={studentMentorNote}
+                            studentPracticeWords={activeStudent?.practiceWords ?? []}
+                            analyses={activeStudentAnalyses}
+                            comprehensionAttempts={activeStudentComprehension}
+                            onAnalysisComplete={refreshHistory}
+                            onAttemptSubmitted={refreshHistory}
+                        />
+                    )}
                 </section>
             )}
             {role === 'mentor' && mentorProfile && (

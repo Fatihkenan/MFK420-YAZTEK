@@ -127,7 +127,6 @@ export default function ReportPanel({
     analyses = [],
     comprehensionAttempts = [],
     texts = [],
-    onSelectText,
     onNavigate,
 }) {
     const [selectedId, setSelectedId] = useState(analyses[0]?.id ?? null);
@@ -300,11 +299,6 @@ export default function ReportPanel({
         ['Doğru kelime', String(activeAnalysis.correctCount ?? 0), totalWords ? ` / ${totalWords}` : '', `Duraksama: ${activeAnalysis.pauseCount ?? 0} · Tekrar: ${activeAnalysis.repeatCount ?? 0}`],
     ];
 
-    const openTextForReading = (textId) => {
-        onSelectText?.(textId);
-        onNavigate?.('okuma');
-    };
-
     return (
         <div className="izgara iki">
             <div className="izgara yan-kolon">
@@ -453,29 +447,6 @@ export default function ReportPanel({
                             ))}
                         </div>
                     )}
-                </div>
-
-                <div className="kart">
-                    <h3 className="kart-baslik">Sıradaki metinlerin</h3>
-                    <p className="kart-alt">Kayıtlı okuma metinlerinden birini seçip hemen pratik yap</p>
-                    <div className="izgara kompakt">
-                        {texts.slice(0, 3).map((text) => (
-                            <button
-                                type="button"
-                                className="gorev"
-                                key={text.id}
-                                onClick={() => openTextForReading(text.id)}
-                            >
-                                <div className="gorev-ikon">📖</div>
-                                <div>
-                                    <h4>{text.title}</h4>
-                                    <p>
-                                        <span className={`etiket ${text.level.toLocaleLowerCase('tr-TR')}`}>{text.level}</span> · {text.grade}
-                                    </p>
-                                </div>
-                            </button>
-                        ))}
-                    </div>
                 </div>
 
                 <div className="kart">

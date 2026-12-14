@@ -1,7 +1,7 @@
-﻿using System.Security.Claims;
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using YAZTEK.API.DTOs;
 using YAZTEK.API.Services;
 
@@ -112,9 +112,24 @@ public class StudentsController : ControllerBase
     [HttpPut("{id:int}/assigned-texts")]
     public async Task<IActionResult> UpdateAssignedTexts(int id, [FromBody] UpdateAssignedTextsDto dto)
     {
+        if (UserId <= 0) return Unauthorized();
+
+        var requestedIds = (dto.AssignedTextIds ?? new List<int>())
+            .Where(x => x > 0)
+            .Distinct()
+            .ToList();
+
+        if (requestedIds.Count > 0)
+        {
+            var mentorTexts = await _readingTextService.GetAllAsync(mentorId: UserId);
+            var ownedIds = mentorTexts.Select(t => t.Id).ToHashSet();
+            if (requestedIds.Any(textId => !ownedIds.Contains(textId)))
+                return NotFound(new { message = "Seçilen metinlerden en az biri bulunamadı veya size ait değil." });
+        }
+
         try
         {
-            var updated = await _studentService.UpdateAssignedTextsAsync(id, dto.AssignedTextIds, UserId);
+            var updated = await _studentService.UpdateAssignedTextsAsync(id, requestedIds, UserId);
             return updated is null ? NotFound("Öğrenci bulunamadı.") : Ok(updated);
         }
         catch (DbUpdateConcurrencyException)
@@ -127,6 +142,8 @@ public class StudentsController : ControllerBase
     [HttpPost("assigned-texts")]
     public async Task<IActionResult> AssignText([FromBody] AssignTextDto dto)
     {
+        if (UserId <= 0) return Unauthorized();
+
         var className = dto.ClassName?.Trim();
         var studentIds = dto.StudentIds?.Distinct().ToArray();
         if (studentIds is not null
@@ -136,8 +153,8 @@ public class StudentsController : ControllerBase
 
         if (dto.TextId <= 0)
             return BadRequest(new { message = "Atanacak metni seçin." });
-        if (await _readingTextService.GetByIdAsync(dto.TextId) is null)
-            return NotFound(new { message = "Seçilen metin bulunamadı." });
+        if (await _readingTextService.GetByIdAsync(dto.TextId, UserId) is null)
+            return NotFound(new { message = "Seçilen metin bulunamadı veya size ait değil." });
 
         try
         {

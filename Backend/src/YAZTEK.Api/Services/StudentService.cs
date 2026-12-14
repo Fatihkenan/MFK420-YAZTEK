@@ -128,7 +128,7 @@ public class StudentService : IStudentService
     {
         var students = await _repository.GetAllAsync(mentorId, studentIds);
         if (className is not null)
-            students = students.Where(student => GetClassName(student) == className).ToList();
+            students = students.Where(student => string.Equals(GetClassName(student), className, StringComparison.OrdinalIgnoreCase)).ToList();
         if (students.Count == 0 || (studentIds is not null && students.Count != studentIds.Length))
             return null;
 

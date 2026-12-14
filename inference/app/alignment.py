@@ -517,8 +517,35 @@ def build_reading_analysis(
             possible_end_clipping = True
             result["evidence"] = "Kayıt son algılanan kelimeden hemen sonra bittiği için metnin sonu kesilmiş olabilir."
         else:
-            result["status"] = "missing"
-            result["evidence"] = "Beklenen kelime için konuşmada karşılık bulunamadı; kelime atlanmış."
+            prev_hyp_op = next(
+                (candidate for candidate in reversed(operations[:position]) if candidate.hypothesis_index is not None),
+                None,
+            )
+            next_hyp_op = next(
+                (candidate for candidate in operations[position + 1:] if candidate.hypothesis_index is not None),
+                None,
+            )
+            has_anchor = prev_hyp_op is not None or next_hyp_op is not None
+            left_reliable = (
+                prev_hyp_op is None
+                or (
+                    prev_hyp_op.kind == "equal"
+                    and recognized_words[prev_hyp_op.hypothesis_index].confidence >= confidence_threshold
+                )
+            )
+            right_reliable = (
+                next_hyp_op is None
+                or (
+                    next_hyp_op.kind == "equal"
+                    and recognized_words[next_hyp_op.hypothesis_index].confidence >= confidence_threshold
+                )
+            )
+            if has_anchor and left_reliable and right_reliable:
+                result["status"] = "missing"
+                result["evidence"] = "Beklenen kelime için konuşmada karşılık bulunamadı; kelime atlanmış."
+            else:
+                result["status"] = "uncertain"
+                result["evidence"] = "Komşu kelimelerin ASR güveni düşük veya hizalama zayıf olduğu için atlama kesin sayılmadı."
 
     reading_returns = _detect_reading_returns(
         operations, reference, hypothesis, recognized_words, confidence_threshold,
