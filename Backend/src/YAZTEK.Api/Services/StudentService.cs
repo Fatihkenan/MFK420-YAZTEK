@@ -14,24 +14,25 @@ public class StudentService : IStudentService
         _repository = repository;
     }
 
-    public async Task<IEnumerable<StudentDto>> GetAllStudentsAsync()
+    public async Task<IEnumerable<StudentDto>> GetAllStudentsAsync(int mentorId)
     {
-        var students = await _repository.GetAllAsync();
+        var students = await _repository.GetAllAsync(mentorId);
         return students.Select(MapToDto);
     }
 
-    public async Task<StudentDto?> GetStudentByIdAsync(int id)
+    public async Task<StudentDto?> GetStudentByIdAsync(int id, int? mentorId = null)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         return student is null ? null : MapToDto(student);
     }
 
-    public async Task<StudentDto> AddStudentAsync(CreateStudentDto dto)
+    public async Task<StudentDto> AddStudentAsync(CreateStudentDto dto, int mentorId)
     {
         var gradeLevel = dto.GradeLevel > 0 ? dto.GradeLevel : ExtractGradeLevel(dto.ClassName);
 
         var student = new Student
         {
+            MentorId = mentorId,
             FirstName = dto.FirstName.Trim(),
             LastName = dto.LastName.Trim(),
             StudentNumber = dto.StudentNumber.Trim(),
@@ -54,9 +55,9 @@ public class StudentService : IStudentService
         return MapToDto(student);
     }
 
-    public async Task UpdateStudentAsync(int id, CreateStudentDto dto)
+    public async Task UpdateStudentAsync(int id, CreateStudentDto dto, int mentorId)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null)
             throw new Exception("Öğrenci bulunamadı.");
 
@@ -72,13 +73,12 @@ public class StudentService : IStudentService
         if (!string.IsNullOrWhiteSpace(dto.MentorNote))
             student.MentorNote = dto.MentorNote.Trim();
 
-        _repository.Update(student);
         await _repository.SaveChangesAsync();
     }
 
-    public async Task DeleteStudentAsync(int id)
+    public async Task DeleteStudentAsync(int id, int mentorId)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null)
             throw new Exception("Öğrenci bulunamadı.");
 
@@ -86,33 +86,31 @@ public class StudentService : IStudentService
         await _repository.SaveChangesAsync();
     }
 
-    public async Task<StudentDto?> UpdateMentorNoteAsync(int id, string mentorNote)
+    public async Task<StudentDto?> UpdateMentorNoteAsync(int id, string mentorNote, int mentorId)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null) return null;
 
         student.MentorNote = mentorNote.Trim();
-        _repository.Update(student);
         await _repository.SaveChangesAsync();
 
         return MapToDto(student);
     }
 
-    public async Task<StudentDto?> UpdateReportSharePermissionAsync(int id, bool reportSharePermission)
+    public async Task<StudentDto?> UpdateReportSharePermissionAsync(int id, bool reportSharePermission, int mentorId)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null) return null;
 
         student.ReportSharePermission = reportSharePermission;
-        _repository.Update(student);
         await _repository.SaveChangesAsync();
 
         return MapToDto(student);
     }
 
-    public async Task<StudentDto?> UpdateAssignedTextsAsync(int id, List<int> assignedTextIds)
+    public async Task<StudentDto?> UpdateAssignedTextsAsync(int id, List<int> assignedTextIds, int mentorId)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null) return null;
 
         var cleaned = (assignedTextIds ?? new List<int>())
@@ -121,15 +119,34 @@ public class StudentService : IStudentService
             .ToList();
 
         student.AssignedTextIds = string.Join(",", cleaned);
-        _repository.Update(student);
         await _repository.SaveChangesAsync();
 
         return MapToDto(student);
     }
 
-    public async Task<StudentDto?> UpdatePracticeWordsAsync(int id, List<string> practiceWords)
+    public async Task<List<StudentDto>?> AssignTextAsync(int mentorId, int textId, int[]? studentIds, string? className)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var students = await _repository.GetAllAsync(mentorId, studentIds);
+        if (className is not null)
+            students = students.Where(student => GetClassName(student) == className).ToList();
+        if (students.Count == 0 || (studentIds is not null && students.Count != studentIds.Length))
+            return null;
+
+        foreach (var student in students)
+        {
+            var assignedIds = ParseIntList(student.AssignedTextIds);
+            if (!assignedIds.Contains(textId))
+                assignedIds.Add(textId);
+            student.AssignedTextIds = string.Join(",", assignedIds);
+        }
+
+        await _repository.SaveChangesAsync();
+        return students.Select(MapToDto).ToList();
+    }
+
+    public async Task<StudentDto?> UpdatePracticeWordsAsync(int id, List<string> practiceWords, int mentorId)
+    {
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null) return null;
 
         var cleaned = (practiceWords ?? new List<string>())
@@ -139,15 +156,14 @@ public class StudentService : IStudentService
             .ToList();
 
         student.PracticeWords = string.Join(",", cleaned);
-        _repository.Update(student);
         await _repository.SaveChangesAsync();
 
         return MapToDto(student);
     }
 
-    public async Task<StudentDto?> RegeneratePinAsync(int id)
+    public async Task<StudentDto?> RegeneratePinAsync(int id, int mentorId)
     {
-        var student = await _repository.GetByIdAsync(id);
+        var student = await _repository.GetByIdAsync(id, mentorId);
         if (student is null) return null;
 
         var previous = student.LoginPin;
@@ -156,13 +172,17 @@ public class StudentService : IStudentService
             nextPin = GeneratePin();
 
         student.LoginPin = nextPin;
-        _repository.Update(student);
         await _repository.SaveChangesAsync();
 
         return MapToDto(student);
     }
 
     private static string GeneratePin() => Random.Shared.Next(1000, 10000).ToString();
+
+    private static string GetClassName(Student student) =>
+        string.IsNullOrWhiteSpace(student.ClassName)
+            ? $"{(student.GradeLevel == 0 ? 3 : student.GradeLevel)}-A"
+            : student.ClassName.Trim();
 
     private static int ExtractGradeLevel(string? className)
     {
@@ -200,7 +220,7 @@ public class StudentService : IStudentService
         LastName = s.LastName ?? string.Empty,
         StudentNumber = s.StudentNumber ?? string.Empty,
         GradeLevel = s.GradeLevel,
-        ClassName = s.ClassName ?? string.Empty,
+        ClassName = GetClassName(s),
         Age = s.Age,
         MentorNote = s.MentorNote ?? string.Empty,
         ReportSharePermission = s.ReportSharePermission,

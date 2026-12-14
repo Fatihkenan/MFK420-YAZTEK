@@ -65,6 +65,26 @@ def test_long_non_punctuation_pause_is_detected():
     assert result["counts"]["pauses"] == 1
 
 
+def test_speech_in_whisper_timestamp_gap_is_not_a_pause_or_a_confirmed_zero():
+    recognized = [
+        word("bahçedeki", 0.85, 1.51), word("erik", 1.51, 1.83),
+        word("ağacına", 1.83, 3.85), word("iki", 3.85, 4.11, 0.64),
+        word("kırlangıç", 4.11, 4.73), word("yuva", 4.73, 4.93),
+        word("yapmış", 4.93, 5.26), word("yavrular", 8.74, 9.2),
+        word("ötüyor", 9.2, 10.0),
+    ]
+    reference = "Bahçedeki erik ağacına iki kırlangıç yuva yapmış. Yavrular ötüyor."
+    continuous = build_reading_analysis(reference, recognized, 10.4, 0.5, 1.5, 2.5, 0.4, [(0.85, 10.0)])
+    silent = build_reading_analysis(
+        reference, recognized, 10.4, 0.5, 1.5, 2.5, 0.4, [(0.85, 5.26), (8.74, 10.0)],
+    )
+    assert continuous["counts"]["pauses"] == 0
+    assert continuous["counts"]["sentenceLevelReturns"] is None
+    assert silent["counts"]["pauses"] == 1
+    assert silent["counts"]["sentenceLevelReturns"] == 0
+    assert silent["pauseEvents"][0]["durationSeconds"] == 3.48
+
+
 def test_repeated_word_is_separate_from_generic_extra_word():
     result = analyze("Kuşlar öttü.", [
         word("kuşlar", 0.1, 0.5), word("kuşlar", 0.6, 1.0),
@@ -74,6 +94,73 @@ def test_repeated_word_is_separate_from_generic_extra_word():
     assert result["words"][0]["effectiveDurationSeconds"] == 0.9
     assert result["counts"]["repeats"] == 1
     assert result["counts"]["extra"] == 1
+    assert result["counts"]["wordLevelReturns"] == 0
+    assert result["counts"]["sentenceLevelReturns"] == 0
+
+
+def analyze_spoken_text(reference: str, spoken: str, low_confidence_at: int | None = None):
+    return analyze(reference, [
+        word(token, index * 0.4, index * 0.4 + 0.3, 0.4 if index == low_confidence_at else 0.95)
+        for index, token in enumerate(spoken.split())
+    ])
+
+
+def test_return_to_start_of_sentence_is_counted_once():
+    result = analyze_spoken_text(
+        "Bahçedeki erik ağacına iki kırlangıç yuva yapmış.",
+        "Bahçedeki erik ağacına Bahçedeki erik ağacına iki kırlangıç yuva yapmış.",
+    )
+    assert result["counts"]["sentenceLevelReturns"] == 1
+    assert result["counts"]["wordLevelReturns"] == 0
+    assert result["counts"]["extra"] == 0
+    assert result["counts"]["repeats"] == 0
+    assert result["counts"]["pauses"] == 0
+    assert result["accuracyPercent"] == 100.0
+
+
+def test_return_within_sentence_is_counted_once():
+    result = analyze_spoken_text(
+        "Yavrular her sabah gökyüzüne bakıp annelerini bekliyordu.",
+        "Yavrular her sabah gökyüzüne bakıp gökyüzüne bakıp annelerini bekliyordu.",
+    )
+    assert result["counts"]["wordLevelReturns"] == 1
+    assert result["counts"]["sentenceLevelReturns"] == 0
+    assert result["counts"]["extra"] == 0
+
+
+def test_partial_return_followed_by_jump_forward_is_counted():
+    result = analyze_spoken_text(
+        "Yavrular her sabah gökyüzüne bakıp annelerini bekliyordu.",
+        "Yavrular her sabah gökyüzüne bakıp yavrular her sabah annelerini bekliyordu.",
+    )
+    assert result["counts"]["sentenceLevelReturns"] == 1
+    assert result["counts"]["extra"] == 0
+
+
+def test_multiple_returns_to_same_sentence_are_counted():
+    result = analyze_spoken_text(
+        "Kuşlar bahçede ötüyordu. Çocuklar onları dinledi.",
+        "Kuşlar bahçede ötüyordu kuşlar bahçede ötüyordu kuşlar bahçede ötüyordu çocuklar onları dinledi.",
+    )
+    assert result["counts"]["sentenceLevelReturns"] == 2
+    assert result["counts"]["extra"] == 0
+    assert result["counts"]["pauses"] == 0
+
+
+def test_phrase_already_repeated_in_reference_is_not_a_return():
+    reference = "Yavrular cıvıl cıvıl öttü. Kuşlar geldi. Kuşlar geldi."
+    result = analyze_spoken_text(reference, reference)
+    assert result["counts"]["wordLevelReturns"] == 0
+    assert result["counts"]["sentenceLevelReturns"] == 0
+
+
+def test_low_confidence_reading_does_not_prove_a_return():
+    result = analyze_spoken_text(
+        "Kuşlar bahçede ötüyordu.",
+        "Kuşlar bahçede kuşlar bahçede ötüyordu.",
+        low_confidence_at=0,
+    )
+    assert result["counts"]["sentenceLevelReturns"] == 0
 
 
 def test_turkish_and_english_normalization_preserves_real_letters():

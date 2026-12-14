@@ -297,6 +297,8 @@ button, textarea { font: inherit; }
 .yonetim-formu .buton { justify-self: start; }
 .metin-yonetim-listesi { display: grid; gap: 8px; margin-top: 8px; padding-top: 14px; border-top: 1px dashed var(--cizgi); }
 .metin-yonetim-listesi h4 { font-family: 'Baloo 2', cursive; font-size: 15px; }
+.atama-ogrencileri { max-height: 14rem; overflow-y: auto; }
+.atama-secimi { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; }
 .metin-yonetim-satiri { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 10px 12px; border: 1px solid var(--cizgi); border-radius: 10px; background: var(--yuzey); }
 .metin-yonetim-satiri > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .metin-yonetim-satiri strong { font-size: 13px; }

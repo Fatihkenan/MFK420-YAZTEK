@@ -120,6 +120,7 @@ export default function MentorPanel({
     onResetStudentPin,
     onUpdateStudentNote,
     onUpdateAssignedTexts,
+    onAssignText,
     onUpdatePracticeWords,
 }) {
     const [selectedId, setSelectedId] = useState(students[0]?.id ?? '');
@@ -131,6 +132,11 @@ export default function MentorPanel({
     const [noteDraft, setNoteDraft] = useState('');
     const [activeTool, setActiveTool] = useState(null);
     const [assignedDraft, setAssignedDraft] = useState([]);
+    const [assignmentMode, setAssignmentMode] = useState('students');
+    const [assignmentTextId, setAssignmentTextId] = useState('');
+    const [assignmentStudentIds, setAssignmentStudentIds] = useState([]);
+    const [assignmentClass, setAssignmentClass] = useState('');
+    const [assignmentFeedback, setAssignmentFeedback] = useState(null);
     const [wordInput, setWordInput] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
@@ -145,6 +151,13 @@ export default function MentorPanel({
     const selected = students.find((student) => student.id === selectedId);
     const studentAnalyses = selected?.analyses ?? emptyList;
     const studentTests = selected?.comprehensionAttempts ?? emptyList;
+    const assignmentClasses = [...new Set(students.map((student) => student.className))].sort();
+    const selectedAssignmentStudents = students.filter((student) => assignmentStudentIds.includes(student.id));
+    const assignmentClassSize = students.filter((student) => student.className === assignmentClass).length;
+    const assignmentTargetCount = assignmentMode === 'students'
+        ? selectedAssignmentStudents.length
+        : assignmentClassSize;
+    const canAssignText = assignmentTargetCount > 0 && texts.some((text) => String(text.id) === assignmentTextId);
 
     useEffect(() => {
         if (!selected && students[0]) setSelectedId(students[0].id);
@@ -152,11 +165,14 @@ export default function MentorPanel({
 
     useEffect(() => {
         setNoteDraft(selected?.note ?? '');
-        setAssignedDraft(selected?.assignedTextIds ?? []);
         setWordInput('');
         setActiveTool(null);
         setDetailTab('okuma');
-    }, [selected?.id, selected?.note, selected?.assignedTextIds]);
+    }, [selected?.id, selected?.note]);
+
+    useEffect(() => {
+        setAssignedDraft(selected?.assignedTextIds ?? []);
+    }, [selected?.id, selected?.assignedTextIds]);
 
     useEffect(() => {
         if (!studentAnalyses.some((item) => item.id === selectedAnalysisId)) {
@@ -381,6 +397,37 @@ export default function MentorPanel({
             setActiveTool(null);
         } catch (error) {
             setNotice(`Metin ataması kaydedilemedi: ${error.message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const toggleAssignmentStudent = (studentId) => {
+        setAssignmentStudentIds((current) => (
+            current.includes(studentId)
+                ? current.filter((id) => id !== studentId)
+                : [...current, studentId]
+        ));
+    };
+
+    const submitAssignment = async () => {
+        if (!canAssignText || busy) return;
+        setBusy(true);
+        setAssignmentFeedback(null);
+        const targets = assignmentMode === 'students'
+            ? { studentIds: selectedAssignmentStudents.map((student) => student.id) }
+            : { className: assignmentClass };
+
+        try {
+            const count = await onAssignText({ textId: Number(assignmentTextId), ...targets });
+            setAssignmentFeedback({ message: `Metin ${count} öğrenciye atandı.` });
+        } catch (error) {
+            setAssignmentFeedback({
+                error: true,
+                message: error instanceof TypeError
+                    ? 'Sunucuya ulaşılamadı. Lütfen tekrar deneyin.'
+                    : `Metin ataması kaydedilemedi. ${error.message}`,
+            });
         } finally {
             setBusy(false);
         }
@@ -1100,28 +1147,110 @@ export default function MentorPanel({
 
                             {activeTool === 'assign' && (
                                 <div className="metin-yonetim-listesi" style={{ marginTop: '14px' }}>
-                                    <h4>{selected.name} için atanacak metinleri seç</h4>
-                                    {texts.map((text) => (
-                                        <label
-                                            key={text.id}
-                                            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0', cursor: 'pointer' }}
+                                    <div className="buton-sira" role="group" aria-label="Atama türü" style={{ marginTop: 0 }}>
+                                        <button
+                                            className={`buton ${assignmentMode === 'students' ? 'birincil' : 'ikincil'}`}
+                                            type="button"
+                                            aria-pressed={assignmentMode === 'students'}
+                                            disabled={busy}
+                                            onClick={() => { setAssignmentMode('students'); setAssignmentFeedback(null); }}
                                         >
-                                            <input
-                                                type="checkbox"
-                                                checked={assignedDraft.includes(Number(text.id))}
-                                                onChange={() => toggleAssignedId(text.id)}
-                                            />
-                                            <span><strong>{text.title}</strong> ({text.level} · {text.grade})</span>
-                                        </label>
-                                    ))}
-                                    <div className="buton-sira" style={{ marginTop: '10px' }}>
-                                        <button className="buton birincil" type="button" disabled={busy} onClick={() => saveAssignedTexts(assignedDraft)}>
-                                            Atamaları kaydet
+                                            Öğrenci bazlı atama
                                         </button>
-                                        <button className="buton ikincil" type="button" disabled={busy} onClick={() => saveAssignedTexts([])}>
-                                            Kısıtlamayı kaldır (hepsi açık)
+                                        <button
+                                            className={`buton ${assignmentMode === 'class' ? 'birincil' : 'ikincil'}`}
+                                            type="button"
+                                            aria-pressed={assignmentMode === 'class'}
+                                            disabled={busy}
+                                            onClick={() => { setAssignmentMode('class'); setAssignmentFeedback(null); }}
+                                        >
+                                            Sınıf bazlı atama
                                         </button>
                                     </div>
+                                    <div className="yonetim-formu">
+                                        <label>
+                                            Atanacak metin
+                                            <select value={assignmentTextId} disabled={busy} onChange={(event) => setAssignmentTextId(event.target.value)}>
+                                                <option value="">Metin seçin</option>
+                                                {texts.map((text) => <option key={text.id} value={text.id}>{text.title}</option>)}
+                                            </select>
+                                        </label>
+                                        {assignmentMode === 'class' && (
+                                            <label>
+                                                Sınıf
+                                                <select value={assignmentClass} disabled={busy} onChange={(event) => setAssignmentClass(event.target.value)}>
+                                                    <option value="">Sınıf seçin</option>
+                                                    {assignmentClasses.map((className) => <option key={className}>{className}</option>)}
+                                                </select>
+                                            </label>
+                                        )}
+                                    </div>
+                                    {assignmentMode === 'students' && (
+                                        <>
+                                            <label className="atama-secimi">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={assignmentTargetCount === students.length}
+                                                    ref={(input) => {
+                                                        if (input) input.indeterminate = assignmentTargetCount > 0 && assignmentTargetCount < students.length;
+                                                    }}
+                                                    disabled={busy}
+                                                    onChange={(event) => setAssignmentStudentIds(event.target.checked ? students.map((student) => student.id) : [])}
+                                                />
+                                                Tümünü seç / seçimi kaldır
+                                            </label>
+                                            <div className="atama-ogrencileri" role="group" aria-label="Atanacak öğrenciler">
+                                                {students.map((student) => (
+                                                    <label className="atama-secimi" key={student.id}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={assignmentStudentIds.includes(student.id)}
+                                                            disabled={busy}
+                                                            onChange={() => toggleAssignmentStudent(student.id)}
+                                                        />
+                                                        {student.name} · {student.className}
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </>
+                                    )}
+                                    <p className="kart-alt" aria-live="polite">
+                                        {assignmentMode === 'students' ? 'Seçilen öğrenci sayısı' : 'Sınıftaki öğrenci sayısı'} · {assignmentTargetCount}
+                                    </p>
+                                    <div className="buton-sira" style={{ marginTop: 0 }}>
+                                        <button className="buton birincil" type="button" disabled={!canAssignText || busy} onClick={submitAssignment}>
+                                            Metni ata
+                                        </button>
+                                    </div>
+                                    {assignmentFeedback && (
+                                        <p className={assignmentFeedback.error ? 'analiz-uyari' : 'form-bildirim'} role={assignmentFeedback.error ? 'alert' : 'status'}>
+                                            {assignmentFeedback.message}
+                                        </p>
+                                    )}
+                                    {assignmentMode === 'students' && (
+                                        <details>
+                                            <summary>{selected.name} için mevcut atamaları düzenle</summary>
+                                            {texts.map((text) => (
+                                                <label key={text.id} className="atama-secimi">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={assignedDraft.includes(Number(text.id))}
+                                                        disabled={busy}
+                                                        onChange={() => toggleAssignedId(text.id)}
+                                                    />
+                                                    <span><strong>{text.title}</strong> ({text.level} · {text.grade})</span>
+                                                </label>
+                                            ))}
+                                            <div className="buton-sira" style={{ marginTop: '10px' }}>
+                                                <button className="buton birincil" type="button" disabled={busy || assignedDraft.length === 0} onClick={() => saveAssignedTexts(assignedDraft)}>
+                                                    Atamaları kaydet
+                                                </button>
+                                                <button className="buton ikincil" type="button" disabled={busy} onClick={() => saveAssignedTexts([])}>
+                                                    Kısıtlamayı kaldır (hepsi açık)
+                                                </button>
+                                            </div>
+                                        </details>
+                                    )}
                                 </div>
                             )}
 

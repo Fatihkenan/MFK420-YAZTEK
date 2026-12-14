@@ -130,7 +130,9 @@ export default function ReadingPanel({
                 pause: analysis.counts.pauses,
                 repeat: analysis.counts.repeats,
                 error: analysis.counts.errors + analysis.counts.missing + (analysis.counts.extra ?? 0),
-                restart: analysis.counts.wordLevelReturns,
+                restart: analysis.counts.wordLevelReturns == null && analysis.counts.sentenceLevelReturns == null
+                    ? null
+                    : (analysis.counts.wordLevelReturns ?? 0) + (analysis.counts.sentenceLevelReturns ?? 0),
                 uncertain: analysis.counts.uncertain,
                 mentorNote: activeMentorNote,
             });

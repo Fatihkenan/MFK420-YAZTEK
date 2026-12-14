@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import unicodedata
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Any
 
 
@@ -13,6 +14,7 @@ TURKISH_COMMON_WORDS = frozenset({
 })
 
 DEFINITE_ERROR_CONFIDENCE = 0.65
+MIN_UNTRANSCRIBED_SPEECH_SECONDS = 0.7
 
 
 def normalize_word(value: str, language: str = "auto") -> str:
@@ -253,6 +255,108 @@ def _boundary_equivalent_groups(
     return groups
 
 
+def _detect_reading_returns(
+    operations: list[AlignmentOperation],
+    reference: list[str],
+    hypothesis: list[str],
+    recognized_words: list[RecognizedWord],
+    confidence_threshold: float,
+) -> list[tuple[int, int, int, list[int]]]:
+    """Find confident insertions explained by rereading a matched passage."""
+    trusted_reference = {
+        operation.reference_index
+        for operation in operations
+        if operation.kind == "equal" and operation.hypothesis_index is not None
+        and recognized_words[operation.hypothesis_index].confidence >= confidence_threshold
+    }
+    returns: list[tuple[int, int, int, list[int]]] = []
+    cut = 0
+    for kind, group in groupby(operations, key=lambda operation: operation.kind):
+        run = list(group)
+        if kind != "insert":
+            last_reference = run[-1].reference_index
+            assert last_reference is not None
+            cut = last_reference + 1
+            continue
+
+        indexes = [operation.hypothesis_index for operation in run if operation.hypothesis_index is not None]
+        inserted_threshold = max(confidence_threshold, DEFINITE_ERROR_CONFIDENCE)
+        if len(indexes) < 2 or any(recognized_words[index].confidence < inserted_threshold for index in indexes):
+            continue
+
+        inserted = [hypothesis[index] for index in indexes]
+        if len(set(inserted)) < 2:
+            continue
+
+        # A monotonic alignment may split the two readings at any word.
+        # At that split, the surplus audio can be the tail followed by the head.
+        matches = []
+        for size in range(2, min(len(inserted), len(reference)) + 1):
+            if len(inserted) % size:
+                continue
+            copies = len(inserted) // size
+            if inserted[:size] * copies != inserted:
+                continue
+            for start in range(max(0, cut - size), min(cut, len(reference) - size) + 1):
+                end = start + size
+                if reference[cut:end] + reference[start:cut] != inserted[:size]:
+                    continue
+                if all(index in trusted_reference for index in range(start, end)):
+                    matches.append((start, end, copies))
+            if matches:
+                break
+
+        if not matches:
+            # A reader can revisit an earlier phrase and then jump back to where they left off.
+            size = len(inserted)
+            if any(reference[start:start + size] == inserted for start in range(cut, len(reference) - size + 1)):
+                continue
+            for start in range(cut - size):
+                end = start + size
+                if reference[start:end] == inserted and all(index in trusted_reference for index in range(start, end)):
+                    matches.append((start, end, 1))
+
+        if len(matches) == 1:
+            start, end, copies = matches[0]
+            returns.append((start, end, copies, indexes))
+    return returns
+
+
+def _gap_evidence(start: float, end: float, speech_intervals: list[tuple[float, float]]) -> tuple[float, float]:
+    """Return longest continuous silence and total voiced time in a word gap."""
+    if end <= start:
+        return 0.0, 0.0
+    cursor = start
+    longest_silence = voiced = 0.0
+    for speech_start, speech_end in speech_intervals:
+        if speech_end <= cursor:
+            continue
+        if speech_start >= end:
+            break
+        overlap_start = max(cursor, speech_start)
+        overlap_end = min(end, speech_end)
+        longest_silence = max(longest_silence, overlap_start - cursor)
+        voiced += overlap_end - overlap_start
+        cursor = overlap_end
+    return max(longest_silence, end - cursor), voiced
+
+
+def find_untranscribed_speech(
+    recognized_words: list[RecognizedWord],
+    speech_intervals: list[tuple[float, float]],
+    minimum_gap: float,
+) -> list[tuple[int, float, float]]:
+    gaps = []
+    for index in range(1, len(recognized_words)):
+        start = recognized_words[index - 1].end_seconds
+        end = recognized_words[index].start_seconds
+        if end - start >= minimum_gap:
+            _, voiced = _gap_evidence(start, end, speech_intervals)
+            if voiced >= MIN_UNTRANSCRIBED_SPEECH_SECONDS:
+                gaps.append((index, start, end))
+    return gaps
+
+
 def build_reading_analysis(
     reference_text: str,
     recognized_words: list[RecognizedWord],
@@ -261,6 +365,7 @@ def build_reading_analysis(
     pause_threshold_seconds: float,
     sentence_pause_threshold_seconds: float,
     min_assessable_ratio: float,
+    speech_intervals: list[tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     language = detect_reference_language(reference_text)
     reference_surface_all = reference_text.split()
@@ -415,12 +520,22 @@ def build_reading_analysis(
             result["status"] = "missing"
             result["evidence"] = "Beklenen kelime için konuşmada karşılık bulunamadı; kelime atlanmış."
 
+    reading_returns = _detect_reading_returns(
+        operations, reference, hypothesis, recognized_words, confidence_threshold,
+    )
+    return_word_indexes = {index for _, _, _, indexes in reading_returns for index in indexes}
+    sentence_returns = sum(
+        copies for start, _, copies, _ in reading_returns
+        if start == 0 or reference_surface[start - 1].endswith((".", "!", "?"))
+    )
+    total_returns = sum(copies for _, _, copies, _ in reading_returns)
+
     extra_words = 0
     extra_word_details: list[dict[str, Any]] = []
     for operation in operations:
         if operation.kind != "insert" or operation.hypothesis_index is None:
             continue
-        if operation.hypothesis_index in boundary_hypothesis_indexes:
+        if operation.hypothesis_index in boundary_hypothesis_indexes or operation.hypothesis_index in return_word_indexes:
             continue
         inserted = recognized_words[operation.hypothesis_index]
         if inserted.confidence < confidence_threshold:
@@ -467,6 +582,9 @@ def build_reading_analysis(
             repeated_result["effectiveDurationSeconds"] = round(repeated_result["endSeconds"] - repeated_result["startSeconds"], 3)
             repeated_result["evidence"] = "Aynı kelime art arda yeniden algılandı."
 
+    untranscribed_speech = bool(find_untranscribed_speech(
+        recognized_words, speech_intervals, min(pause_threshold_seconds, sentence_pause_threshold_seconds),
+    )) if speech_intervals is not None else False
     pause_events: list[dict[str, Any]] = []
     previous_aligned: AlignmentOperation | None = None
     for operation in aligned_operations:
@@ -478,6 +596,16 @@ def build_reading_analysis(
             previous_word = recognized_words[previous_aligned.hypothesis_index]
             current_word = recognized_words[operation.hypothesis_index]
             gap = max(0.0, current_word.start_seconds - previous_word.end_seconds)
+            first_gap_index = previous_aligned.hypothesis_index + 1
+            # A word excluded from the reference alignment still interrupts silence.
+            if first_gap_index < operation.hypothesis_index or speech_intervals is not None:
+                gap = max(
+                    _gap_evidence(
+                        recognized_words[index - 1].end_seconds, recognized_words[index].start_seconds,
+                        speech_intervals or [],
+                    )[0]
+                    for index in range(first_gap_index, operation.hypothesis_index + 1)
+                )
             previous_surface = reference_surface[previous_aligned.reference_index]
             threshold = sentence_pause_threshold_seconds if previous_surface.rstrip().endswith((".", "!", "?")) else pause_threshold_seconds
             result = result_by_reference[operation.reference_index]
@@ -534,10 +662,13 @@ def build_reading_analysis(
         warnings.append("Kaydın sonu kesilmiş olabilir; son kelimeler kesin hata sayılmadı.")
     if accuracy is None:
         warnings.append("Değerlendirilebilir kelime oranı yetersiz; doğruluk ve hız yayımlanmadı.")
-    warnings.append("Kelime ve cümle seviyesinde geri dönüş bu sürümde güvenilir biçimde ölçülmüyor.")
+    if untranscribed_speech:
+        warnings.append("Kaydın bir bölümünde konuşma algılandı ancak kelimeler doğrulanamadı. Bu bölümde başa dönüş belirlenemedi.")
+
+    return_count_known = total_returns > 0 or not untranscribed_speech
 
     return {
-        "alignmentVersion": "4.0-whisper-direct-error-precision",
+        "alignmentVersion": "4.2-speech-verified-pauses",
         "referenceLanguage": language,
         "referenceWordCount": len(reference),
         "transcript": " ".join(word.text for word in recognized_words),
@@ -564,8 +695,8 @@ def build_reading_analysis(
             "repeats": repeats,
             "pauses": pauses,
             "uncertain": uncertain,
-            "wordLevelReturns": None,
-            "sentenceLevelReturns": None,
+            "wordLevelReturns": total_returns - sentence_returns if return_count_known else None,
+            "sentenceLevelReturns": sentence_returns if return_count_known else None,
         },
         "words": results,
         "extraWords": extra_word_details,

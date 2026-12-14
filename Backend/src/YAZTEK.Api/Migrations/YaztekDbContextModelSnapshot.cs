@@ -249,10 +249,12 @@ namespace YAZTEK.API.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("AssignedTextIds")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("ClassName")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasColumnType("text");
 
@@ -274,6 +276,10 @@ namespace YAZTEK.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("MentorId")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
                     b.Property<string>("MentorNote")
                         .IsRequired()
                         .HasColumnType("text");
@@ -291,7 +297,16 @@ namespace YAZTEK.API.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("MentorId");
+
                     b.ToTable("Students");
+                });
+
+            modelBuilder.Entity("YAZTEK.API.Entities.Student", b =>
+                {
+                    b.HasOne("YAZTEK.API.Entities.Mentor", null)
+                        .WithMany()
+                        .HasForeignKey("MentorId");
                 });
 #pragma warning restore 612, 618
         }

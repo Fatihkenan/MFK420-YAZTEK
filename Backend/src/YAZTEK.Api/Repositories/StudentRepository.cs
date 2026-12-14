@@ -13,25 +13,23 @@ public class StudentRepository : IStudentRepository
         _context = context;
     }
 
-    public async Task<IEnumerable<Student>> GetAllAsync()
+    public async Task<List<Student>> GetAllAsync(int mentorId, int[]? studentIds = null)
     {
-        return await _context.Students.ToListAsync();
+        var query = _context.Students.Where(student => student.MentorId == mentorId);
+        if (studentIds is not null)
+            query = query.Where(student => studentIds.Contains(student.Id));
+        return await query.ToListAsync();
     }
 
-    public async Task<Student?> GetByIdAsync(int id)
+    public async Task<Student?> GetByIdAsync(int id, int? mentorId = null)
     {
-        return await _context.Students.FindAsync(id);
+        return await _context.Students.SingleOrDefaultAsync(
+            student => student.Id == id && (mentorId == null || student.MentorId == mentorId));
     }
 
     public async Task AddAsync(Student student)
     {
         await _context.Students.AddAsync(student);
-    }
-
-    // YENİ EKLENEN METOD
-    public void Update(Student student)
-    {
-        _context.Students.Update(student);
     }
 
     // YENİ EKLENEN METOD

@@ -9,6 +9,7 @@ from .alignment import (
     RecognizedWord,
     build_reading_analysis,
     detect_reference_language,
+    find_untranscribed_speech,
     normalize_word,
 )
 from .audio import AudioDecodeError, decode_to_mono_16khz, resolve_ffmpeg
@@ -105,56 +106,57 @@ class SpeechEngine:
                 raise InvalidAudioError("Kayıtta yeterli konuşma kanıtı bulunamadı; analiz üretilmedi.")
 
             language_arg = None if configured_language == "multilingual" else configured_language
-            segments, _ = self.model.transcribe(
-                audio.samples,
-                language=language_arg,
-                beam_size=1,
-                best_of=1,
-                temperature=0.0,
-                condition_on_previous_text=False,
-                word_timestamps=True,
-                vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 300},
+            from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+            vad_options = VadOptions(min_silence_duration_ms=300)
+            evidence_options = VadOptions(min_silence_duration_ms=300, speech_pad_ms=80)
+            speech_intervals = [
+                (span["start"] / audio.sample_rate, span["end"] / audio.sample_rate)
+                for span in get_speech_timestamps(audio.samples, evidence_options, sampling_rate=audio.sample_rate)
+            ]
+            recognized_words = self._transcribe(
+                audio.samples, language_arg, reference_language, vad_options=vad_options,
             )
-
-            recognized_words: list[RecognizedWord] = []
-            for segment in segments:
-                if not getattr(segment, "words", None):
-                    continue
-                for word_item in segment.words:
-                    parts = [
-                        normalize_word(part, reference_language)
-                        for part in word_item.word.split()
-                    ]
-                    parts = [part for part in parts if part]
-                    if not parts:
-                        continue
-                    start_s = float(word_item.start)
-                    end_s = max(start_s + 0.01, float(word_item.end))
-                    step = (end_s - start_s) / len(parts)
-                    prob = float(getattr(word_item, "probability", 0.85))
-                    for idx, part in enumerate(parts):
-                        recognized_words.append(
-                            RecognizedWord(
-                                text=part,
-                                start_seconds=start_s + idx * step,
-                                end_seconds=start_s + (idx + 1) * step,
-                                confidence=prob,
-                            )
-                        )
-
             if not recognized_words:
                 raise InvalidAudioError("ASR hiçbir kelime çözemedi; analiz üretilmedi.")
 
-            analysis = build_reading_analysis(
+            analysis_options = dict(
                 reference_text=reference_text,
-                recognized_words=recognized_words,
                 audio_duration_seconds=audio.duration_seconds,
                 confidence_threshold=self.settings.confidence_threshold,
                 pause_threshold_seconds=self.settings.pause_threshold_seconds,
                 sentence_pause_threshold_seconds=self.settings.sentence_pause_threshold_seconds,
                 min_assessable_ratio=self.settings.min_assessable_ratio,
+                speech_intervals=speech_intervals,
             )
+            analysis = build_reading_analysis(recognized_words=recognized_words, **analysis_options)
+            gaps = find_untranscribed_speech(
+                recognized_words, speech_intervals,
+                min(self.settings.pause_threshold_seconds, self.settings.sentence_pause_threshold_seconds),
+            )
+            # Bound the additional decoding work on recordings with many unresolved gaps.
+            eligible_gaps = [gap for gap in gaps if gap[2] - gap[1] <= 12.0][:3]
+            for index, start, end in reversed(eligible_gaps):
+                begin_sample = round(start * audio.sample_rate)
+                end_sample = round(end * audio.sample_rate)
+                recovered = self._transcribe(
+                    audio.samples[begin_sample:end_sample], language_arg, reference_language,
+                    offset=begin_sample / audio.sample_rate, beam_size=3,
+                )
+                recovered = [word for word in recovered if start <= word.start_seconds < word.end_seconds <= end]
+                if len(recovered) < 2:
+                    continue
+                candidate = recognized_words[:index] + recovered + recognized_words[index:]
+                revised = build_reading_analysis(recognized_words=candidate, **analysis_options)
+                before, after = analysis["counts"], revised["counts"]
+                return_fields = ("wordLevelReturns", "sentenceLevelReturns")
+                if (
+                    sum(after[key] or 0 for key in return_fields) > sum(before[key] or 0 for key in return_fields)
+                    and after["correct"] >= before["correct"]
+                    and all(after[key] <= before[key] for key in ("errors", "missing", "extra"))
+                ):
+                    recognized_words = candidate
+                    analysis = revised
             analysis.update({
                 "modelId": f"faster-whisper-{self.settings.model_id}",
                 "modelArchitecture": "Whisper Seq2Seq + Word Timestamps",
@@ -168,3 +170,27 @@ class SpeechEngine:
                 "audioRetained": False,
             })
             return analysis
+
+    def _transcribe(self, samples, language: str | None, reference_language: str, *,
+                    vad_options=None, offset: float = 0.0, beam_size: int = 1) -> list[RecognizedWord]:
+        segments, _ = self.model.transcribe(
+            samples, language=language, beam_size=beam_size, best_of=1, temperature=0.0,
+            condition_on_previous_text=False, word_timestamps=True,
+            vad_filter=vad_options is not None, vad_parameters=vad_options,
+        )
+        recognized = []
+        for segment in segments:
+            for word_item in getattr(segment, "words", None) or []:
+                parts = [normalize_word(part, reference_language) for part in word_item.word.split()]
+                parts = [part for part in parts if part]
+                if not parts:
+                    continue
+                start = float(word_item.start) + offset
+                end = max(start + 0.01, float(word_item.end) + offset)
+                step = (end - start) / len(parts)
+                confidence = float(getattr(word_item, "probability", 0.85))
+                recognized.extend(
+                    RecognizedWord(part, start + index * step, start + (index + 1) * step, confidence)
+                    for index, part in enumerate(parts)
+                )
+        return recognized

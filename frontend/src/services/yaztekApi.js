@@ -203,6 +203,16 @@ export async function updateStudentAssignedTexts(studentId, assignedTextIds) {
     return mapStudentFromApi(data);
 }
 
+export async function assignReadingText(assignment) {
+    const response = await fetch(`${API_BASE_URL}/api/Students/assigned-texts`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(assignment),
+    });
+    const data = await parseJson(response);
+    return data.map(mapStudentFromApi);
+}
+
 export async function updateStudentPracticeWords(studentId, practiceWords) {
     const response = await fetch(`${API_BASE_URL}/api/Students/${studentId}/practice-words`, {
         method: 'PUT',

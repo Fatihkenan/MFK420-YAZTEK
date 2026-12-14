@@ -14,5 +14,14 @@ namespace YAZTEK.API.Persistence
         public DbSet<Mentor> Mentors { get; set; }
         public DbSet<ReadingAnalysis> ReadingAnalyses { get; set; }
         public DbSet<ComprehensionAttempt> ComprehensionAttempts { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            var student = modelBuilder.Entity<Student>();
+            student.HasOne<Mentor>().WithMany().HasForeignKey(s => s.MentorId);
+            student.Property(s => s.MentorId).IsConcurrencyToken();
+            student.Property(s => s.AssignedTextIds).IsConcurrencyToken();
+            student.Property(s => s.ClassName).IsConcurrencyToken();
+        }
     }
 }

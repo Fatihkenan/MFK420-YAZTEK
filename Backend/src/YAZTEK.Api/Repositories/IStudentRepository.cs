@@ -4,10 +4,9 @@ namespace YAZTEK.API.Repositories;
 
 public interface IStudentRepository
 {
-    Task<IEnumerable<Student>> GetAllAsync();
-    Task<Student?> GetByIdAsync(int id);
+    Task<List<Student>> GetAllAsync(int mentorId, int[]? studentIds = null);
+    Task<Student?> GetByIdAsync(int id, int? mentorId = null);
     Task AddAsync(Student student);
-    void Update(Student student);
     void Remove(Student student);
     Task SaveChangesAsync();
 }

@@ -10,6 +10,7 @@ import PortalLogin from './components/PortalLogin';
 import { defaultReadingTexts } from './data/prototypeData';
 import { getComprehensionAttempts } from './services/comprehensionApi';
 import {
+    assignReadingText,
     clearAuthToken,
     createReadingText,
     createStudent,
@@ -336,6 +337,17 @@ export default function App() {
         return updated;
     };
 
+    const assignText = async (assignment) => {
+        const updated = await assignReadingText(assignment);
+        const assignments = new Map(updated.map((student) => [student.id, student.assignedTextIds]));
+        setStudents((current) => current.map((student) => (
+            assignments.has(student.id)
+                ? { ...student, assignedTextIds: assignments.get(student.id) }
+                : student
+        )));
+        return updated.length;
+    };
+
     const updatePracticeWords = async (studentId, practiceWords) => {
         const updated = await updateStudentPracticeWords(studentId, practiceWords);
         setStudents((current) => current.map((s) => (
@@ -420,6 +432,7 @@ export default function App() {
                     onResetStudentPin={regenerateStudentPin}
                     onUpdateStudentNote={updateStudentNote}
                     onUpdateAssignedTexts={updateAssignedTexts}
+                    onAssignText={assignText}
                     onUpdatePracticeWords={updatePracticeWords}
                 />
             )}
