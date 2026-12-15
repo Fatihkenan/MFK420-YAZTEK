@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,53 @@ class ModelUnavailableError(RuntimeError):
 
 class InvalidAudioError(RuntimeError):
     pass
+
+
+STRETCHED_WORD_MIN_SECONDS = 1.15
+RECOVERY_MIN_GAP_SECONDS = 0.45
+RECOVERY_MIN_VOICED_SECONDS = 0.22
+MAX_RECOVERY_GAP_SECONDS = 12.0
+
+
+def _analysis_improved(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    return_fields = ("wordLevelReturns", "sentenceLevelReturns")
+    before_returns = sum(before[key] or 0 for key in return_fields)
+    after_returns = sum(after[key] or 0 for key in return_fields)
+    if after_returns > before_returns:
+        return (
+            after["correct"] >= before["correct"]
+            and after["errors"] <= before["errors"]
+            and after["missing"] <= before["missing"]
+            and after["extra"] <= before["extra"] + 1
+        )
+    gained_signal = (
+        after["repeats"] > before["repeats"]
+        or after["correct"] > before["correct"]
+    )
+    return (
+        gained_signal
+        and after["correct"] >= before["correct"]
+        and all(after[key] <= before[key] for key in ("errors", "missing", "extra"))
+    )
+
+
+def _sub_intervals_in_span(
+    start: float,
+    end: float,
+    speech_intervals: list[tuple[float, float]],
+    min_duration: float = 0.18,
+) -> list[tuple[float, float]]:
+    result: list[tuple[float, float]] = []
+    for sp_start, sp_end in speech_intervals:
+        if sp_end <= start:
+            continue
+        if sp_start >= end:
+            break
+        ov_start = max(start, sp_start)
+        ov_end = min(end, sp_end)
+        if ov_end - ov_start >= min_duration:
+            result.append((ov_start, ov_end))
+    return result
 
 
 class SpeechEngine:
@@ -69,6 +117,62 @@ class SpeechEngine:
                 self.model = None
                 self.load_error = f"{type(exc).__name__}: {exc}"
 
+    def _decode_span(
+        self,
+        samples,
+        sample_rate: int,
+        start: float,
+        end: float,
+        language_arg: str | None,
+        reference_language: str,
+        speech_intervals: list[tuple[float, float]],
+        *,
+        split_on_speech: bool = False,
+    ) -> list[RecognizedWord]:
+        if end <= start:
+            return []
+
+        if split_on_speech:
+            sub_spans = _sub_intervals_in_span(start, end, speech_intervals, min_duration=0.18)
+            if not sub_spans:
+                return []
+            collected: list[RecognizedWord] = []
+            for sub_start, sub_end in sub_spans[:4]:
+                pad_start = max(start, sub_start - 0.03)
+                pad_end = min(end, sub_end + 0.03)
+                begin_sample = max(0, round(pad_start * sample_rate))
+                end_sample = min(len(samples), round(pad_end * sample_rate))
+                if end_sample <= begin_sample:
+                    continue
+                chunk = self._transcribe(
+                    samples[begin_sample:end_sample],
+                    language_arg,
+                    reference_language,
+                    offset=begin_sample / sample_rate,
+                    beam_size=3,
+                )
+                collected.extend(
+                    word for word in chunk
+                    if pad_start - 0.02 <= word.start_seconds < word.end_seconds <= pad_end + 0.02
+                )
+            return collected
+
+        begin_sample = max(0, round(start * sample_rate))
+        end_sample = min(len(samples), round(end * sample_rate))
+        if end_sample <= begin_sample:
+            return []
+        recovered = self._transcribe(
+            samples[begin_sample:end_sample],
+            language_arg,
+            reference_language,
+            offset=begin_sample / sample_rate,
+            beam_size=3,
+        )
+        return [
+            word for word in recovered
+            if start <= word.start_seconds < word.end_seconds <= end
+        ]
+
     def analyze(self, source_path: Path, reference_text: str) -> dict[str, Any]:
         if not self.ready:
             raise ModelUnavailableError(self.load_error or "ASR modeli yüklenmedi.")
@@ -108,8 +212,9 @@ class SpeechEngine:
             language_arg = None if configured_language == "multilingual" else configured_language
             from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-            vad_options = VadOptions(min_silence_duration_ms=300)
-            evidence_options = VadOptions(min_silence_duration_ms=300, speech_pad_ms=80)
+            # 1,5 sn altındaki doğal başa dönüş nefeslerini kesip iki okuyuşu yapıştırmaz.
+            vad_options = VadOptions(min_silence_duration_ms=1500)
+            evidence_options = VadOptions(min_silence_duration_ms=250, speech_pad_ms=60)
             speech_intervals = [
                 (span["start"] / audio.sample_rate, span["end"] / audio.sample_rate)
                 for span in get_speech_timestamps(audio.samples, evidence_options, sampling_rate=audio.sample_rate)
@@ -130,33 +235,91 @@ class SpeechEngine:
                 speech_intervals=speech_intervals,
             )
             analysis = build_reading_analysis(recognized_words=recognized_words, **analysis_options)
-            gaps = find_untranscribed_speech(
-                recognized_words, speech_intervals,
-                min(self.settings.pause_threshold_seconds, self.settings.sentence_pause_threshold_seconds),
-            )
-            # Bound the additional decoding work on recordings with many unresolved gaps.
-            eligible_gaps = [gap for gap in gaps if gap[2] - gap[1] <= 12.0][:3]
-            for index, start, end in reversed(eligible_gaps):
-                begin_sample = round(start * audio.sample_rate)
-                end_sample = round(end * audio.sample_rate)
-                recovered = self._transcribe(
-                    audio.samples[begin_sample:end_sample], language_arg, reference_language,
-                    offset=begin_sample / audio.sample_rate, beam_size=3,
+
+            # 1) İçinde en az 2 ayrı konuşma patlaması (VAD aralığı) bulunan
+            #    uzun kelimeleri komşulara taşmadan yeniden çöz.
+            stretched_indexes = [
+                index for index, item in enumerate(recognized_words)
+                if item.end_seconds - item.start_seconds >= STRETCHED_WORD_MIN_SECONDS
+            ][:4]
+            for index in reversed(stretched_indexes):
+                item = recognized_words[index]
+                prev_end = recognized_words[index - 1].end_seconds if index > 0 else 0.0
+                next_start = recognized_words[index + 1].start_seconds if index + 1 < len(recognized_words) else audio.duration_seconds
+                span_start = max(prev_end, item.start_seconds)
+                span_end = min(next_start, item.end_seconds)
+                if len(_sub_intervals_in_span(span_start, span_end, speech_intervals, min_duration=0.18)) < 2:
+                    continue
+                recovered = self._decode_span(
+                    audio.samples, audio.sample_rate, span_start, span_end,
+                    language_arg, reference_language, speech_intervals,
+                    split_on_speech=True,
                 )
-                recovered = [word for word in recovered if start <= word.start_seconds < word.end_seconds <= end]
+                if recovered and index + 1 < len(recognized_words):
+                    next_word = recognized_words[index + 1]
+                    if recovered[-1].text == next_word.text and recovered[-1].text != item.text and recovered[-1].end_seconds >= next_start - 0.08:
+                        recovered = recovered[:-1]
+                if recovered and index > 0:
+                    prev_word = recognized_words[index - 1]
+                    if recovered[0].text == prev_word.text and recovered[0].text != item.text and recovered[0].start_seconds <= prev_end + 0.08:
+                        recovered = recovered[1:]
                 if len(recovered) < 2:
+                    continue
+                candidate = recognized_words[:index] + recovered + recognized_words[index + 1:]
+                revised = build_reading_analysis(recognized_words=candidate, **analysis_options)
+                if _analysis_improved(analysis["counts"], revised["counts"]):
+                    recognized_words = candidate
+                    analysis = revised
+
+            # 2) Kelimeler arası ve belirgin ayrı kayıt başı konuşma boşluklarını yeniden çöz.
+            gaps = find_untranscribed_speech(
+                recognized_words,
+                speech_intervals,
+                minimum_gap=RECOVERY_MIN_GAP_SECONDS,
+                minimum_voiced=RECOVERY_MIN_VOICED_SECONDS,
+            )
+            if recognized_words:
+                first_start = recognized_words[0].start_seconds
+                leading_min_gap = min(
+                    self.settings.pause_threshold_seconds,
+                    self.settings.sentence_pause_threshold_seconds,
+                )
+                separate_leading = [
+                    (sp_start, sp_end)
+                    for sp_start, sp_end in speech_intervals
+                    if sp_end <= first_start - 0.10 and sp_end - sp_start >= RECOVERY_MIN_VOICED_SECONDS
+                ]
+                leading_voiced = sum(
+                    sp_end - sp_start
+                    for sp_start, sp_end in _sub_intervals_in_span(0.0, first_start, speech_intervals, min_duration=0.18)
+                )
+                if separate_leading or (first_start >= leading_min_gap and leading_voiced >= RECOVERY_MIN_VOICED_SECONDS):
+                    gaps.insert(0, (0, 0.0, first_start))
+
+            eligible_gaps = [gap for gap in gaps if gap[2] - gap[1] <= MAX_RECOVERY_GAP_SECONDS][:4]
+            for index, start, end in reversed(eligible_gaps):
+                recovered = self._decode_span(
+                    audio.samples, audio.sample_rate, start, end,
+                    language_arg, reference_language, speech_intervals,
+                    split_on_speech=False,
+                )
+                sub_spans = _sub_intervals_in_span(start, end, speech_intervals, min_duration=0.18)
+                if len(sub_spans) >= 2 and len(recovered) < len(sub_spans):
+                    split_recovered = self._decode_span(
+                        audio.samples, audio.sample_rate, start, end,
+                        language_arg, reference_language, speech_intervals,
+                        split_on_speech=True,
+                    )
+                    if len(split_recovered) > len(recovered):
+                        recovered = split_recovered
+                if not recovered:
                     continue
                 candidate = recognized_words[:index] + recovered + recognized_words[index:]
                 revised = build_reading_analysis(recognized_words=candidate, **analysis_options)
-                before, after = analysis["counts"], revised["counts"]
-                return_fields = ("wordLevelReturns", "sentenceLevelReturns")
-                if (
-                    sum(after[key] or 0 for key in return_fields) > sum(before[key] or 0 for key in return_fields)
-                    and after["correct"] >= before["correct"]
-                    and all(after[key] <= before[key] for key in ("errors", "missing", "extra"))
-                ):
+                if _analysis_improved(analysis["counts"], revised["counts"]):
                     recognized_words = candidate
                     analysis = revised
+
             analysis.update({
                 "modelId": f"faster-whisper-{self.settings.model_id}",
                 "modelArchitecture": "Whisper Seq2Seq + Word Timestamps",
@@ -173,11 +336,26 @@ class SpeechEngine:
 
     def _transcribe(self, samples, language: str | None, reference_language: str, *,
                     vad_options=None, offset: float = 0.0, beam_size: int = 1) -> list[RecognizedWord]:
-        segments, _ = self.model.transcribe(
-            samples, language=language, beam_size=beam_size, best_of=1, temperature=0.0,
-            condition_on_previous_text=False, word_timestamps=True,
-            vad_filter=vad_options is not None, vad_parameters=vad_options,
+        kwargs: dict[str, Any] = dict(
+            language=language,
+            beam_size=beam_size,
+            best_of=1,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+            vad_filter=vad_options is not None,
+            vad_parameters=vad_options,
         )
+        try:
+            params = inspect.signature(self.model.transcribe).parameters
+            if "compression_ratio_threshold" in params:
+                kwargs["compression_ratio_threshold"] = 3.2
+            if "no_speech_threshold" in params:
+                kwargs["no_speech_threshold"] = 0.75
+        except (TypeError, ValueError):
+            pass
+
+        segments, _ = self.model.transcribe(samples, **kwargs)
         recognized = []
         for segment in segments:
             for word_item in getattr(segment, "words", None) or []:

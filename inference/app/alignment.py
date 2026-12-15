@@ -14,6 +14,7 @@ TURKISH_COMMON_WORDS = frozenset({
 })
 
 DEFINITE_ERROR_CONFIDENCE = 0.65
+REPEAT_MIN_CONFIDENCE = 0.30
 MIN_UNTRANSCRIBED_SPEECH_SECONDS = 0.7
 
 
@@ -255,12 +256,25 @@ def _boundary_equivalent_groups(
     return groups
 
 
+def _words_match_for_return(expected_words: list[str], spoken_words: list[str]) -> bool:
+    if len(expected_words) != len(spoken_words):
+        return False
+    exact_matches = 0
+    for expected, spoken in zip(expected_words, spoken_words):
+        if expected == spoken:
+            exact_matches += 1
+        elif not is_near_asr_variant(expected, spoken):
+            return False
+    return exact_matches >= 1
+
+
 def _detect_reading_returns(
     operations: list[AlignmentOperation],
     reference: list[str],
     hypothesis: list[str],
     recognized_words: list[RecognizedWord],
     confidence_threshold: float,
+    extra_trusted_reference: set[int] | None = None,
 ) -> list[tuple[int, int, int, list[int]]]:
     """Find confident insertions explained by rereading a matched passage."""
     trusted_reference = {
@@ -269,6 +283,9 @@ def _detect_reading_returns(
         if operation.kind == "equal" and operation.hypothesis_index is not None
         and recognized_words[operation.hypothesis_index].confidence >= confidence_threshold
     }
+    if extra_trusted_reference:
+        trusted_reference |= extra_trusted_reference
+
     returns: list[tuple[int, int, int, list[int]]] = []
     cut = 0
     for kind, group in groupby(operations, key=lambda operation: operation.kind):
@@ -280,8 +297,7 @@ def _detect_reading_returns(
             continue
 
         indexes = [operation.hypothesis_index for operation in run if operation.hypothesis_index is not None]
-        inserted_threshold = max(confidence_threshold, DEFINITE_ERROR_CONFIDENCE)
-        if len(indexes) < 2 or any(recognized_words[index].confidence < inserted_threshold for index in indexes):
+        if len(indexes) < 2 or any(recognized_words[index].confidence < confidence_threshold for index in indexes):
             continue
 
         inserted = [hypothesis[index] for index in indexes]
@@ -299,7 +315,7 @@ def _detect_reading_returns(
                 continue
             for start in range(max(0, cut - size), min(cut, len(reference) - size) + 1):
                 end = start + size
-                if reference[cut:end] + reference[start:cut] != inserted[:size]:
+                if not _words_match_for_return(reference[cut:end] + reference[start:cut], inserted[:size]):
                     continue
                 if all(index in trusted_reference for index in range(start, end)):
                     matches.append((start, end, copies))
@@ -313,8 +329,31 @@ def _detect_reading_returns(
                 continue
             for start in range(cut - size):
                 end = start + size
-                if reference[start:end] == inserted and all(index in trusted_reference for index in range(start, end)):
+                if _words_match_for_return(reference[start:end], inserted) and all(index in trusted_reference for index in range(start, end)):
                     matches.append((start, end, 1))
+
+        if not matches:
+            # Handle compound words split/merged by ASR (e.g., "gök yüzünde" vs "gökyüzünde") inside a return.
+            inserted_joined = "".join(inserted)
+            if len(inserted_joined) >= 6:
+                forward_joined = "".join(reference[cut:])
+                if inserted_joined not in forward_joined:
+                    for size in range(2, min(len(inserted) + 1, len(reference)) + 1):
+                        for start in range(max(0, cut - size), min(cut, len(reference) - size) + 1):
+                            end = start + size
+                            rotated_joined = "".join(reference[cut:end] + reference[start:cut])
+                            if rotated_joined == inserted_joined and all(index in trusted_reference for index in range(start, end)):
+                                matches.append((start, end, 1))
+                        if matches:
+                            break
+                    if not matches:
+                        for size in range(2, min(len(inserted) + 1, cut) + 1):
+                            for start in range(0, cut - size + 1):
+                                end = start + size
+                                if "".join(reference[start:end]) == inserted_joined and all(index in trusted_reference for index in range(start, end)):
+                                    matches.append((start, end, 1))
+                            if matches:
+                                break
 
         if len(matches) == 1:
             start, end, copies = matches[0]
@@ -345,6 +384,7 @@ def find_untranscribed_speech(
     recognized_words: list[RecognizedWord],
     speech_intervals: list[tuple[float, float]],
     minimum_gap: float,
+    minimum_voiced: float = MIN_UNTRANSCRIBED_SPEECH_SECONDS,
 ) -> list[tuple[int, float, float]]:
     gaps = []
     for index in range(1, len(recognized_words)):
@@ -352,7 +392,7 @@ def find_untranscribed_speech(
         end = recognized_words[index].start_seconds
         if end - start >= minimum_gap:
             _, voiced = _gap_evidence(start, end, speech_intervals)
-            if voiced >= MIN_UNTRANSCRIBED_SPEECH_SECONDS:
+            if voiced >= minimum_voiced:
                 gaps.append((index, start, end))
     return gaps
 
@@ -452,6 +492,7 @@ def build_reading_analysis(
         for _, hypothesis_indexes, _ in boundary_groups
         for index in hypothesis_indexes
     }
+    boundary_trusted_reference: set[int] = set()
     for group_reference_indexes, group_hypothesis_indexes, is_exact_boundary in boundary_groups:
         group_words = [recognized_words[index] for index in group_hypothesis_indexes]
         group_confidence = min(word.confidence for word in group_words)
@@ -481,6 +522,7 @@ def build_reading_analysis(
                 result["status"] = "correct"
                 result["isCorrect"] = True
                 result["evidence"] = "Kelime sınırı birleşik çözüldü; karakter dizisi beklenen ifadeyle aynı."
+                boundary_trusted_reference.add(reference_index)
             else:
                 result["status"] = "uncertain"
                 result["isCorrect"] = False
@@ -549,6 +591,7 @@ def build_reading_analysis(
 
     reading_returns = _detect_reading_returns(
         operations, reference, hypothesis, recognized_words, confidence_threshold,
+        extra_trusted_reference=boundary_trusted_reference,
     )
     return_word_indexes = {index for _, _, _, indexes in reading_returns for index in indexes}
     sentence_returns = sum(
@@ -565,15 +608,6 @@ def build_reading_analysis(
         if operation.hypothesis_index in boundary_hypothesis_indexes or operation.hypothesis_index in return_word_indexes:
             continue
         inserted = recognized_words[operation.hypothesis_index]
-        if inserted.confidence < confidence_threshold:
-            extra_word_details.append({
-                "recognized": inserted.text,
-                "status": "uncertain",
-                "confidence": round(inserted.confidence, 4),
-                "startSeconds": round(inserted.start_seconds, 3),
-                "endSeconds": round(inserted.end_seconds, 3),
-            })
-            continue
         position = operation_positions[id(operation)]
         previous_reference = next((candidate.reference_index for candidate in reversed(operations[:position]) if candidate.reference_index is not None), None)
         following_reference = next((candidate.reference_index for candidate in operations[position + 1:] if candidate.reference_index is not None), None)
@@ -583,31 +617,41 @@ def build_reading_analysis(
             for candidate in (previous_reference, following_reference)
             if candidate is not None and normalized_inserted == reference[candidate]
         ), None)
-        if repeat_reference is None:
-            is_definite_extra = inserted.confidence >= DEFINITE_ERROR_CONFIDENCE
-            if is_definite_extra:
-                extra_words += 1
+        repeat_min_conf = min(confidence_threshold, REPEAT_MIN_CONFIDENCE)
+        if repeat_reference is not None and inserted.confidence >= repeat_min_conf:
+            repeated_result = result_by_reference[repeat_reference]
+            repeated_result["repeatCount"] += 1
+            if repeated_result["isCorrect"]:
+                repeated_result["status"] = "repeat"
+                repeated_result["startSeconds"] = round(min(repeated_result["startSeconds"], inserted.start_seconds), 3)
+                repeated_result["endSeconds"] = round(max(repeated_result["endSeconds"], inserted.end_seconds), 3)
+                repeated_result["effectiveDurationSeconds"] = round(repeated_result["endSeconds"] - repeated_result["startSeconds"], 3)
+                repeated_result["evidence"] = "Aynı kelime art arda yeniden algılandı."
+            continue
+        if inserted.confidence < confidence_threshold:
             extra_word_details.append({
                 "recognized": inserted.text,
-                "status": "extra" if is_definite_extra else "uncertain",
+                "status": "uncertain",
                 "confidence": round(inserted.confidence, 4),
                 "startSeconds": round(inserted.start_seconds, 3),
                 "endSeconds": round(inserted.end_seconds, 3),
-                "evidence": (
-                    "Metinde olmayan fazladan kelime yüksek güvenle algılandı."
-                    if is_definite_extra
-                    else "Fazladan ASR çıktısı düşük güvenli; kesin hata sayılmadı."
-                ),
             })
             continue
-        repeated_result = result_by_reference[repeat_reference]
-        repeated_result["repeatCount"] += 1
-        if repeated_result["isCorrect"]:
-            repeated_result["status"] = "repeat"
-            repeated_result["startSeconds"] = round(min(repeated_result["startSeconds"], inserted.start_seconds), 3)
-            repeated_result["endSeconds"] = round(max(repeated_result["endSeconds"], inserted.end_seconds), 3)
-            repeated_result["effectiveDurationSeconds"] = round(repeated_result["endSeconds"] - repeated_result["startSeconds"], 3)
-            repeated_result["evidence"] = "Aynı kelime art arda yeniden algılandı."
+        is_definite_extra = inserted.confidence >= DEFINITE_ERROR_CONFIDENCE
+        if is_definite_extra:
+            extra_words += 1
+        extra_word_details.append({
+            "recognized": inserted.text,
+            "status": "extra" if is_definite_extra else "uncertain",
+            "confidence": round(inserted.confidence, 4),
+            "startSeconds": round(inserted.start_seconds, 3),
+            "endSeconds": round(inserted.end_seconds, 3),
+            "evidence": (
+                "Metinde olmayan fazladan kelime yüksek güvenle algılandı."
+                if is_definite_extra
+                else "Fazladan ASR çıktısı düşük güvenli; kesin hata sayılmadı."
+            ),
+        })
 
     untranscribed_speech = bool(find_untranscribed_speech(
         recognized_words, speech_intervals, min(pause_threshold_seconds, sentence_pause_threshold_seconds),
@@ -695,7 +739,7 @@ def build_reading_analysis(
     return_count_known = total_returns > 0 or not untranscribed_speech
 
     return {
-        "alignmentVersion": "4.2-speech-verified-pauses",
+        "alignmentVersion": "4.3-repeat-return-enhanced",
         "referenceLanguage": language,
         "referenceWordCount": len(reference),
         "transcript": " ".join(word.text for word in recognized_words),
